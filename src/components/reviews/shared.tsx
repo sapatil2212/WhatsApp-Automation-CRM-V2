@@ -193,7 +193,7 @@ export function Pill({ children, tone = 'muted' }: { children: ReactNode; tone?:
  * Review-module dialog. Never taller than the screen: the header and the
  * optional `footer` stay put and only the body scrolls.
  */
-export function Modal({ title, subtitle, onClose, busy, children, wide, footer }: { title: string; subtitle?: string; onClose: () => void; busy?: boolean; children: ReactNode; wide?: boolean; footer?: ReactNode }) {
+export function Modal({ title, subtitle, onClose, busy, children, wide, footer, className }: { title: string; subtitle?: string; onClose: () => void; busy?: boolean; children: ReactNode; wide?: boolean; footer?: ReactNode; className?: string }) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && !busy) onClose();
@@ -203,7 +203,7 @@ export function Modal({ title, subtitle, onClose, busy, children, wide, footer }
   }, [busy, onClose]);
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-3 sm:p-4" role="dialog" aria-modal="true" aria-label={title} onMouseDown={(e) => { if (e.target === e.currentTarget && !busy) onClose(); }}>
-      <div className={cn('flex max-h-[calc(100dvh-1.5rem)] w-full flex-col overflow-hidden rounded-xl bg-popover shadow-2xl ring-1 ring-foreground/10 sm:max-h-[calc(100dvh-2rem)]', wide ? 'max-w-2xl' : 'max-w-md')}>
+      <div className={cn('flex max-h-[calc(100dvh-1.5rem)] w-full flex-col overflow-hidden rounded-xl bg-popover shadow-2xl ring-1 ring-foreground/10 sm:max-h-[calc(100dvh-2rem)]', wide ? 'max-w-2xl' : 'max-w-md', className)}>
         <div className="flex shrink-0 items-start justify-between gap-3 border-b border-border/70 px-5 py-3.5">
           <div className="min-w-0">
             <h2 className="text-base font-semibold">{title}</h2>
