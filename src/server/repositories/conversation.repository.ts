@@ -7,7 +7,7 @@
  * returned bare rows.
  */
 
-import type { Prisma } from '@prisma/client';
+import { Prisma } from '@prisma/client';
 
 import { scoped, type Page, type PaginationQuery, type TenantDb } from '../kernel';
 import { BaseRepository } from './base.repository';
@@ -235,5 +235,38 @@ export class ConversationRepository extends BaseRepository {
 
   async exists(id: string): Promise<boolean> {
     return (await this.db.conversation.count({ where: { id } })) > 0;
+  }
+
+  /**
+   * Empties a chat but keeps it in the list: removes every message (their
+   * reactions cascade), resets the preview, unread badge and the AI's
+   * booking memory, and drops any pending lead nudges. Returns how many
+   * messages were removed.
+   */
+  async clearMessages(id: string): Promise<number> {
+    return this.db.$transaction(async (tx) => {
+      const removed = await tx.message.deleteMany({ where: { conversationId: id } });
+      this.requireAffected(
+        await tx.conversation.updateMany({
+          where: { id },
+          data: { lastMessageText: null, unreadCount: 0, bookingState: Prisma.DbNull, bookingStage: null },
+        }),
+      );
+      await tx.leadFollowUp.deleteMany({ where: { conversationId: id } });
+      return removed.count;
+    });
+  }
+
+  /**
+   * Deletes a chat and its messages. The contact stays, deals and flow runs
+   * keep their records (the link is cleared), and a new message from the
+   * customer starts a fresh chat.
+   */
+  async remove(id: string): Promise<void> {
+    await this.db.$transaction(async (tx) => {
+      // LeadFollowUp stores conversationId without a relation, so no cascade.
+      await tx.leadFollowUp.deleteMany({ where: { conversationId: id } });
+      this.requireAffected(await tx.conversation.deleteMany({ where: { id } }));
+    });
   }
 }

@@ -156,6 +156,18 @@ export class ConversationService {
     return { changed: await this.deps.conversations.markRead(id) };
   }
 
+  /** Removes every message from the chat but keeps the chat itself. */
+  async clear(id: string): Promise<{ cleared: number }> {
+    if (!(await this.deps.conversations.exists(id))) throw new NotFoundError('Conversation');
+    return { cleared: await this.deps.conversations.clearMessages(id) };
+  }
+
+  /** Deletes the chat and all its messages. The contact is kept. */
+  async remove(id: string): Promise<{ deleted: true }> {
+    await this.deps.conversations.remove(id);
+    return { deleted: true };
+  }
+
   async unreadSummary(): Promise<UnreadSummaryDto> {
     return this.deps.conversations.unreadSummary();
   }

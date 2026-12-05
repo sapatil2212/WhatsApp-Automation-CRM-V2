@@ -15,7 +15,7 @@ import { ChatList } from "./chat-list";
 import { ChatPane, type ChatPaneHandle } from "./chat-pane";
 import { ContactDrawer } from "./contact-drawer";
 import { QuickRepliesDialog, ShortcutsDialog } from "./dialogs";
-import { useInboxSocket, type ConversationEvent, type MessageEvent } from "./use-inbox-socket";
+import { useInboxSocket, type ConversationEvent, type ConversationRemovedEvent, type MessageEvent } from "./use-inbox-socket";
 import {
   ApiError,
   INBOX_FILTERS,
@@ -111,6 +111,8 @@ export function InboxApp() {
   const paneRef = useRef<ChatPaneHandle>(null);
   const tempToReal = useRef(new Map<string, string>());
   const listReq = useRef(0);
+  /** Chats this tab cleared or deleted itself, so the echoed socket event stays quiet. */
+  const selfRemoved = useRef(new Set<string>());
 
   const active = useMemo(
     () => conversations.find((c) => c.id === activeId) ?? (detached?.id === activeId ? detached : null),
@@ -431,7 +433,39 @@ export function InboxApp() {
     [fetchRow, scheduleCounts],
   );
 
+  /** Mirrors a cleared or deleted chat into local state (own action or a teammate's). */
+  const applyRemoved = useCallback(
+    (e: ConversationRemovedEvent) => {
+      const id = e.conversationId;
+      const mine = selfRemoved.current.has(id);
+      if (e.kind === "cleared") {
+        setThreads((prev) => (prev[id] ? { ...prev, [id]: { ...prev[id], items: [], hasOlder: false } } : prev));
+        patchConversation(id, { lastMessageText: null, lastMessage: null, unreadCount: 0 });
+        if (!mine && activeRef.current?.id === id) toast.info("A teammate cleared this chat");
+        void fetchRow(id);
+      } else {
+        setConversations((prev) => prev.filter((c) => c.id !== id));
+        setDetached((d) => (d && d.id === id ? null : d));
+        setThreads((prev) => {
+          if (!prev[id]) return prev;
+          const next = { ...prev };
+          delete next[id];
+          return next;
+        });
+        if (activeRef.current?.id === id) {
+          setActiveId(null);
+          setInfoOpen(false);
+          router.replace("/inbox", { scroll: false });
+          if (!mine) toast.info("A teammate deleted this chat");
+        }
+      }
+      scheduleCounts();
+    },
+    [fetchRow, patchConversation, router, scheduleCounts],
+  );
+
   const { connected } = useInboxSocket({
+    onRemoved: applyRemoved,
     onMessage,
     onConversation,
     onReaction: (e) =>
@@ -656,6 +690,34 @@ export function InboxApp() {
     }
   };
 
+  const clearChat = async (c: InboxConversation) => {
+    selfRemoved.current.add(c.id);
+    try {
+      await api(`/api/conversations/${c.id}/clear`, { method: "POST" });
+      applyRemoved({ conversationId: c.id, kind: "cleared" });
+      toast.success("Chat cleared");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not clear the chat");
+      throw err;
+    } finally {
+      setTimeout(() => selfRemoved.current.delete(c.id), 5_000);
+    }
+  };
+
+  const deleteChat = async (c: InboxConversation) => {
+    selfRemoved.current.add(c.id);
+    try {
+      await api(`/api/conversations/${c.id}`, { method: "DELETE" });
+      applyRemoved({ conversationId: c.id, kind: "deleted" });
+      toast.success("Chat deleted");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not delete the chat");
+      throw err;
+    } finally {
+      setTimeout(() => selfRemoved.current.delete(c.id), 5_000);
+    }
+  };
+
   const setPrefs = async (c: InboxConversation, prefs: { pinned?: boolean; starred?: boolean }) => {
     const previous = { pinned: c.pinned, starred: c.starred };
     patchConversation(c.id, prefs);
@@ -812,6 +874,8 @@ export function InboxApp() {
                   onAssign={(id) => void updateConversation(active, { assignedAgentId: id })}
                   onStatus={(status) => void updateConversation(active, { status })}
                   onPrefs={(p) => void setPrefs(active, p)}
+                  onClearChat={() => clearChat(active)}
+                  onDeleteChat={() => deleteChat(active)}
                   onSendText={(text, replyToId) => void sendText(active.id, text, replyToId)}
                   onSendFile={(file, caption, replyToId) => sendFile(active.id, file, caption, replyToId)}
                   onSendNote={async (text) => {

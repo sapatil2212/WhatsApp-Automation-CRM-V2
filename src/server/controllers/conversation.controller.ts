@@ -23,6 +23,7 @@
 import { z } from 'zod';
 
 import { ExternalApiError, ValidationError, createHandler, getLogger, result } from '../kernel';
+import { emitToTenant } from '../realtime/inbox-events';
 import {
   conversationDetailDtoSchema,
   conversationDtoSchema,
@@ -145,6 +146,37 @@ export const conversationController = {
     response: z.object({ changed: z.boolean() }),
     handle: async ({ ctx, db, params }) =>
       ConversationService.create(db, ctx.userId).markRead(params.id),
+  }),
+
+  /** Empties the chat for everyone on the team; the customer's WhatsApp is untouched. */
+  clear: createHandler({
+    operation: 'conversations.clear',
+    auth: 'tenant',
+    params: conversationParamsSchema,
+    response: z.object({ cleared: z.number().int() }),
+    message: 'Chat cleared.',
+    rateLimit: { limit: 30, windowMs: 60_000 },
+    handle: async ({ ctx, db, params }) => {
+      const out = await ConversationService.create(db, ctx.userId).clear(params.id);
+      // Deletes are not seen by the realtime middleware, so tell open inboxes directly.
+      emitToTenant(ctx.tenantId, 'inbox:conversation-removed', { conversationId: params.id, kind: 'cleared' });
+      return out;
+    },
+  }),
+
+  /** Deletes the chat and its messages. The contact is kept. */
+  remove: createHandler({
+    operation: 'conversations.delete',
+    auth: 'tenant',
+    params: conversationParamsSchema,
+    response: z.object({ deleted: z.literal(true) }),
+    message: 'Chat deleted.',
+    rateLimit: { limit: 30, windowMs: 60_000 },
+    handle: async ({ ctx, db, params }) => {
+      const out = await ConversationService.create(db, ctx.userId).remove(params.id);
+      emitToTenant(ctx.tenantId, 'inbox:conversation-removed', { conversationId: params.id, kind: 'deleted' });
+      return out;
+    },
   }),
 
   unreadSummary: createHandler({

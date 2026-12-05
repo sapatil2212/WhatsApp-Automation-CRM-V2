@@ -41,6 +41,8 @@ function makeDeps(sendableSince = hoursAgo(1)) {
     })),
     update: vi.fn(),
     markRead: vi.fn(async () => true),
+    clearMessages: vi.fn(async () => 7),
+    remove: vi.fn(async () => undefined),
     unreadSummary: vi.fn(async () => ({ totalUnread: 5, conversationsWithUnread: 2 })),
     exists: vi.fn(async () => true),
     touchLastMessage: vi.fn(async () => undefined),
@@ -129,6 +131,31 @@ describe('update', () => {
 
     await service.update('conv-1', { status: 'closed' });
     expect(deps.conversations.update).toHaveBeenCalledWith('conv-1', { status: 'closed' });
+  });
+});
+
+describe('clear', () => {
+  it('removes the messages and reports how many', async () => {
+    expect(await service.clear('conv-1')).toEqual({ cleared: 7 });
+    expect(deps.conversations.clearMessages).toHaveBeenCalledWith('conv-1');
+  });
+
+  it('404s for a chat outside the tenant without touching anything', async () => {
+    deps.conversations.exists.mockResolvedValueOnce(false);
+    await expect(service.clear('conv-x')).rejects.toBeInstanceOf(NotFoundError);
+    expect(deps.conversations.clearMessages).not.toHaveBeenCalled();
+  });
+});
+
+describe('remove', () => {
+  it('deletes the chat', async () => {
+    expect(await service.remove('conv-1')).toEqual({ deleted: true });
+    expect(deps.conversations.remove).toHaveBeenCalledWith('conv-1');
+  });
+
+  it('passes through the not-found error for a missing chat', async () => {
+    deps.conversations.remove.mockRejectedValueOnce(new NotFoundError('Conversation'));
+    await expect(service.remove('conv-x')).rejects.toBeInstanceOf(NotFoundError);
   });
 });
 

@@ -34,11 +34,18 @@ export interface ReactionEvent {
   reactions: Reaction[];
 }
 
+/** A chat was emptied (`cleared`) or removed (`deleted`) by someone on the team. */
+export interface ConversationRemovedEvent {
+  conversationId: string;
+  kind: "cleared" | "deleted";
+}
+
 interface Handlers {
   onMessage?: (e: MessageEvent) => void;
   onConversation?: (e: ConversationEvent) => void;
   onReaction?: (e: ReactionEvent) => void;
   onContact?: (e: { contactId: string }) => void;
+  onRemoved?: (e: ConversationRemovedEvent) => void;
   /** Fired after a reconnect, so callers can refetch what they missed. */
   onResync?: () => void;
 }
@@ -73,6 +80,7 @@ export function useInboxSocket(handlers: Handlers) {
     const onConversation = (e: ConversationEvent) => ref.current.onConversation?.(e);
     const onReaction = (e: ReactionEvent) => ref.current.onReaction?.(e);
     const onContact = (e: { contactId: string }) => ref.current.onContact?.(e);
+    const onRemoved = (e: ConversationRemovedEvent) => ref.current.onRemoved?.(e);
 
     socket.on("connect", join);
     socket.on("disconnect", drop);
@@ -80,6 +88,7 @@ export function useInboxSocket(handlers: Handlers) {
     socket.on("inbox:conversation", onConversation);
     socket.on("inbox:reaction", onReaction);
     socket.on("inbox:contact", onContact);
+    socket.on("inbox:conversation-removed", onRemoved);
 
     if (socket.connected) join();
     else socket.connect();
@@ -91,6 +100,7 @@ export function useInboxSocket(handlers: Handlers) {
       socket.off("inbox:conversation", onConversation);
       socket.off("inbox:reaction", onReaction);
       socket.off("inbox:contact", onContact);
+      socket.off("inbox:conversation-removed", onRemoved);
     };
   }, [tenantId]);
 

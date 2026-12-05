@@ -8,18 +8,21 @@ import {
   CheckCircle2,
   Clock,
   EllipsisVertical,
+  Eraser,
   Loader2,
   Pin,
   RotateCcw,
   Search,
   Sparkles,
   Star,
+  Trash2,
   UserCheck,
   UserRound,
   X,
 } from "lucide-react";
 
 import { cn } from "@/lib/utils";
+import { ConfirmationDialog } from "@/components/ui/confirmation-dialog";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -58,6 +61,10 @@ interface ChatPaneProps {
   onAssign: (agentId: string | null) => void;
   onStatus: (status: InboxConversation["status"]) => void;
   onPrefs: (prefs: { pinned?: boolean; starred?: boolean }) => void;
+  /** Removes every message but keeps the chat. Rejects on failure so the dialog stays open. */
+  onClearChat: () => Promise<void>;
+  /** Deletes the chat and its messages. Rejects on failure so the dialog stays open. */
+  onDeleteChat: () => Promise<void>;
   onSendText: (text: string, replyToId: string | null) => void;
   onSendFile: (file: File, caption: string, replyToId: string | null) => Promise<void>;
   onSendNote: (text: string) => Promise<void>;
@@ -99,6 +106,8 @@ export const ChatPane = forwardRef<ChatPaneHandle, ChatPaneProps>(function ChatP
     onAssign,
     onStatus,
     onPrefs,
+    onClearChat,
+    onDeleteChat,
     onSendText,
     onSendFile,
     onSendNote,
@@ -120,6 +129,7 @@ export const ChatPane = forwardRef<ChatPaneHandle, ChatPaneProps>(function ChatP
   const [findOpen, setFindOpen] = useState(false);
   const [find, setFind] = useState("");
   const [simOpen, setSimOpen] = useState(false);
+  const [confirm, setConfirm] = useState<"clear" | "delete" | null>(null);
   const [simText, setSimText] = useState("");
   const [simBusy, setSimBusy] = useState(false);
 
@@ -325,9 +335,49 @@ export const ChatPane = forwardRef<ChatPaneHandle, ChatPaneProps>(function ChatP
                 </DropdownMenuItem>
               </>
             )}
+            <DropdownMenuSeparator />
+            <DropdownMenuItem onClick={() => setConfirm("clear")}>
+              <Eraser className="mr-2 h-4 w-4" /> Clear chat
+            </DropdownMenuItem>
+            <DropdownMenuItem variant="destructive" onClick={() => setConfirm("delete")}>
+              <Trash2 className="mr-2 h-4 w-4" /> Delete chat
+            </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
       </header>
+
+      <ConfirmationDialog
+        isOpen={confirm === "clear"}
+        onOpenChange={(o) => { if (!o) setConfirm(null); }}
+        title="Clear this chat?"
+        description="All messages in this chat are removed for everyone on your team. The chat and the contact stay."
+        details={<span className="font-medium">{name}</span>}
+        notes={[
+          "The customer's WhatsApp is not affected. They still see the conversation.",
+          "Free-text replies need a new customer message first (WhatsApp's 24-hour window). You can still send templates.",
+          "The AI assistant starts fresh and forgets any booking in progress.",
+          "This cannot be undone.",
+        ]}
+        confirmText="Clear chat"
+        variant="destructive"
+        icon="warning"
+        onConfirm={onClearChat}
+      />
+      <ConfirmationDialog
+        isOpen={confirm === "delete"}
+        onOpenChange={(o) => { if (!o) setConfirm(null); }}
+        title="Delete this chat?"
+        description="The chat and all its messages are removed for everyone on your team."
+        details={<span className="font-medium">{name}</span>}
+        notes={[
+          "The contact, their notes, labels and deals are kept.",
+          "The customer's WhatsApp is not affected. If they message again, a new chat starts.",
+          "This cannot be undone.",
+        ]}
+        confirmText="Delete chat"
+        variant="destructive"
+        onConfirm={onDeleteChat}
+      />
 
       {findOpen && (
         <div className="flex shrink-0 items-center gap-2 border-b border-[var(--wa-border)] bg-[var(--wa-panel)] px-4 py-2">
