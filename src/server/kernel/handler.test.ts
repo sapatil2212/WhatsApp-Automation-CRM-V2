@@ -98,7 +98,8 @@ describe('createHandler — request validation', () => {
     expect(response.status).toBe(400);
     expect(body.success).toBe(false);
     expect(body.error?.code).toBe('VALIDATION_ERROR');
-    expect(body.message).toBe('Invalid request body.');
+    // Names the offending field instead of a bare "Invalid request body."
+    expect(body.message).toBe('Invalid request body: name — String must contain at least 2 character(s).');
     const details = body.error?.details as { issues: Array<{ path: string }> };
     expect(details.issues[0].path).toBe('name');
   });
@@ -109,7 +110,7 @@ describe('createHandler — request validation', () => {
       request('/api/test?page=0', { method: 'POST', body: { name: 'ok' } }),
     );
     expect(response.status).toBe(400);
-    expect(body.message).toBe('Invalid query parameters.');
+    expect(body.message).toBe('Invalid query parameters: page — Number must be greater than or equal to 1.');
   });
 
   it('rejects a malformed JSON body without throwing a 500', async () => {

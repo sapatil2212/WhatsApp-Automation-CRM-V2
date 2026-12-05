@@ -33,8 +33,26 @@ export function toFieldIssues(error: ZodError): FieldIssue[] {
   }));
 }
 
+/** Readable field name: `medicines.0.dosage` → `medicines › #1 › dosage`. */
+function fieldLabel(path: ZodIssue['path']): string {
+  return path.map((p) => (typeof p === 'number' ? `#${p + 1}` : p)).join(' › ');
+}
+
+/**
+ * `prefix` plus the first issue, so a user sees which field is wrong:
+ * "Invalid request body: medicines › #1 › dosage — String must contain at most 60 character(s)."
+ */
+export function describeZodError(error: ZodError, prefix: string): string {
+  const [first, ...rest] = error.issues;
+  if (!first) return prefix;
+  const head = prefix.replace(/\.$/, '');
+  const field = first.path.length > 0 ? `${fieldLabel(first.path)} — ` : '';
+  const more = rest.length > 0 ? ` (+${rest.length} more)` : '';
+  return `${head}: ${field}${first.message.replace(/\.$/, '')}${more}.`;
+}
+
 export function validationErrorFromZod(error: ZodError, message = 'Request validation failed.'): ValidationError {
-  return new ValidationError(message, {
+  return new ValidationError(describeZodError(error, message), {
     details: { issues: toFieldIssues(error) },
     cause: error,
   });

@@ -11,7 +11,7 @@ import {
   RateLimitError,
   ValidationError,
 } from './errors';
-import { normalizeError, toFieldIssues } from './normalize-error';
+import { normalizeError, toFieldIssues, validationErrorFromZod } from './normalize-error';
 
 function prismaKnownError(code: string, meta?: Record<string, unknown>) {
   return new Prisma.PrismaClientKnownRequestError('boom', {
@@ -37,6 +37,17 @@ describe('normalizeError', () => {
     expect(error.status).toBe(400);
     const details = error.details as { issues: Array<{ path: string }> };
     expect(details.issues.map((issue) => issue.path).sort()).toEqual(['age', 'phone']);
+  });
+
+  it('names the first offending field in the message, readably', () => {
+    const schema = z.object({ medicines: z.array(z.object({ dosage: z.string().max(5) })) });
+    const parsed = schema.safeParse({ medicines: [{ dosage: 'ok' }, { dosage: 'far too long' }] });
+    const error = validationErrorFromZod(parsed.success ? new z.ZodError([]) : parsed.error, 'Invalid request body.');
+    expect(error.message).toBe('Invalid request body: medicines › #2 › dosage — String must contain at most 5 character(s).');
+    expect((error.details as { issues: Array<{ path: string }> }).issues[0].path).toBe('medicines.1.dosage');
+
+    const many = z.object({ a: z.string(), b: z.string() }).safeParse({});
+    expect(validationErrorFromZod(many.success ? new z.ZodError([]) : many.error, 'Invalid request body.').message).toBe('Invalid request body: a — Required (+1 more).');
   });
 
   it('maps P2002 unique violations to 409 with the conflicting fields', () => {
