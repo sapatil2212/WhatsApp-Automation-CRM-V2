@@ -61,8 +61,8 @@ const DEFAULT_SETTINGS: PublicSettings = {
   contact_info: {
     supportEmail: "support@chatnexgen.online",
     salesEmail: "sales@chatnexgen.online",
-    phone: "+91 98765 43210",
-    address: "Registered Office: India",
+    phone: "",
+    address: "Pune, Maharashtra, India",
     businessHours: "Monday - Saturday, 9:00 AM - 6:00 PM IST",
     helpDeskUrl: "/contact-us",
   },

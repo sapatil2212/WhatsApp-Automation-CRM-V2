@@ -1,6 +1,8 @@
 import { NextResponse, type NextRequest } from 'next/server'
 import { jwtVerify } from 'jose'
 
+import { isUnknownTopLevelPath } from '@/lib/routing/top-level-routes'
+
 const JWT_SECRET = new TextEncoder().encode(process.env.JWT_SECRET || 'chatnexgen_jwt_access_secret_2026_key_v1')
 
 interface JWTPayload {
@@ -19,10 +21,17 @@ async function verifyToken(token: string): Promise<JWTPayload | null> {
 }
 
 export async function proxy(request: NextRequest) {
+  // Unknown pages get a real 404 status. Without this they fall into the
+  // dashboard's [businessSegment] route, whose streamed response is a 200.
+  // Rewriting to a path no route matches renders app/not-found.tsx as a 404.
+  if (isUnknownTopLevelPath(request.nextUrl.pathname)) {
+    return NextResponse.rewrite(new URL('/_not-found-page/_/_', request.url))
+  }
+
   let response = NextResponse.next()
 
   // 1. Extract cookies
-  let accessToken = request.cookies.get('accessToken')?.value
+  const accessToken = request.cookies.get('accessToken')?.value
   const refreshToken = request.cookies.get('refreshToken')?.value
 
   let user: JWTPayload | null = null

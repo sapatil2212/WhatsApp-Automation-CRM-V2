@@ -16,6 +16,7 @@ const LEGAL_LINKS = [
   { href: "/privacy-policy", label: "Privacy Policy" },
   { href: "/terms-and-conditions", label: "Terms & Conditions" },
   { href: "/refund-policy", label: "Refund Policy" },
+  { href: "/shipping-policy", label: "Shipping & Delivery" },
   { href: "/data-deletion", label: "Data Deletion" },
 ];
 

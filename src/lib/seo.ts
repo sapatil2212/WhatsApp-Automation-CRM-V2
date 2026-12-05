@@ -13,9 +13,9 @@ function resolveSiteUrl(): string {
 }
 export const SITE_URL = resolveSiteUrl();
 export const SITE_NAME = "ChatNexGen";
-export const DEFAULT_TITLE = "#1 WhatsApp Marketing Software | WhatsApp Automation Tool to Send Personalized Messages";
+export const DEFAULT_TITLE = "WhatsApp Marketing Software | WhatsApp Automation Tool to Send Personalized Messages";
 export const DEFAULT_DESCRIPTION =
-  "ChatNexGen is the #1 WhatsApp marketing software for businesses. Use the official WhatsApp Business API to send personalized campaigns, automate replies with AI, manage leads in a WhatsApp CRM and share one team inbox.";
+  "ChatNexGen is WhatsApp marketing software for businesses. Use the official WhatsApp Business API to send personalized campaigns, automate replies with AI, manage leads in a WhatsApp CRM and share one team inbox.";
 /** 1200x630 JPG made from public/images/banner-image.png (the original is 1.7 MB, too big for WhatsApp link previews). */
 export const OG_IMAGE = { url: `${SITE_URL}/images/banner-og.jpg`, width: 1200, height: 630, alt: "ChatNexGen WhatsApp marketing, automation and CRM platform" };
 export const KEYWORDS = [

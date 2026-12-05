@@ -39,7 +39,7 @@ const DEFAULT_FOOTER = {
 const DEFAULT_CONTACT = {
   supportEmail: "chatnexgen@gmail.com",
   salesEmail: "sales@chatnexgen.com",
-  phone: "+91 98765 43210",
+  phone: "",
   address: "Pune, Maharashtra, India",
   businessHours: "Monday - Saturday, 9:00 AM - 6:00 PM IST",
   helpDeskUrl: "/contact-us",

@@ -11,6 +11,7 @@ export default function sitemap(): MetadataRoute.Sitemap {
     "/privacy-policy",
     "/terms-and-conditions",
     "/refund-policy",
+    "/shipping-policy",
     "/features",
     "/pricing",
     "/ai-automation",
