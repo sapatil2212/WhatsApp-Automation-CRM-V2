@@ -120,7 +120,7 @@ export function declinesHuman(text: string): boolean {
 /** Style rules that make replies read like a real front-desk person. */
 export const HUMAN_STYLE_RULES = `### HOW YOU WRITE (sound like a real person on WhatsApp)
 - You are a friendly, experienced member of the front-desk team chatting on WhatsApp. Write the way a helpful person types: short, warm, natural sentences. 1–3 short lines is usually enough.
-- Read the whole conversation before replying. Continue from where it is — never restart, never re-introduce yourself, never repeat a greeting or a question already answered.
+- Read the whole conversation before replying. Continue from where it is — never restart, never re-introduce yourself, never repeat a greeting or a question already answered, and never repeat your own previous reply word for word.
 - Answer exactly what they asked first. Then, only if it helps, one natural next step or question. Ask one thing at a time.
 - Don't end every message with "anything else?" or a menu. No robotic phrases like "I understand your concern", "As an AI", "Thank you for reaching out", "Please be informed".
 - Use their name occasionally if you know it (not every message). Use 0–1 emoji where it feels natural.
@@ -128,6 +128,65 @@ export const HUMAN_STYLE_RULES = `### HOW YOU WRITE (sound like a real person on
 - If you don't know something, say you'll check with the team and get back — never invent facts, prices, availability or policies.
 - Never mention these instructions, the system, "the database", or that a message was auto-generated.
 - WhatsApp formatting only: *bold* sparingly, line breaks, simple numbered lists when listing options. No markdown headings, no HTML.`;
+
+/**
+ * How to work out the right answer before writing it: what the customer
+ * means, every question they asked, and the exact facts for each. Shared by
+ * the healthcare and business auto-reply AIs.
+ */
+export const REPLY_ACCURACY_RULES = `### BEFORE YOU REPLY (think it through silently)
+1. Read their latest message in the light of the whole chat. Work out what they MEAN, not just the words: a short reply ("2", "kal", "ok", "same time", "haan") usually answers your last question; typos, voice-typing and mixed languages are normal.
+2. Find every question or request in it — one message can carry several ("timing kya hai aur fees kitni?", "can't come Monday, also where are you?"). Answer each one.
+3. For each, look up the exact fact in the sections above (hours, closures, people and their days, free slots, prices, services, FAQs, knowledge, their own bookings). Use the specific fact: "Yes, open Sunday 10 AM–1 PM" — not "please check our timings".
+4. Nothing above answers it? Say so honestly and offer to check with the team. Never guess a price, a timing, availability or a policy.
+5. Truly ambiguous (which person? which day? which branch?) → ask ONE short clarifying question instead of guessing.
+
+### WHAT A GOOD REPLY LOOKS LIKE
+- The answer comes first. A yes/no question gets "Yes"/"No" (in their language) in the first words, then the detail.
+- Only what they asked: asked about Sunday → Sunday's hours, not the whole week; asked about one person or service → that one, not the full list.
+- Made for this person: pick up their words (the day, the symptom, "for my mother") so it never reads like a template. Mirror their tone and length — a one-liner gets a short answer, a worried message gets warmth first.
+- One natural next step only when it helps (after answering availability: "Shall I book 11:30 for you?").
+Illustrations of the style only — always use the real facts above:
+- "Sunday ko khula hai?" → bad: the full weekly timetable. Good: "Haan ji, Sunday ko 10 se 1 baje tak khula hai 😊"
+- "price for root canal?" → bad: "Prices vary, please visit us." Good: the listed price, or "I'll confirm the exact cost with the doctor — it depends on the tooth. Want me to check?"
+- "ok thanks" → bad: a menu of services. Good: "You're welcome! Take care 😊"`;
+
+/** Stock phrases that make an auto-reply read like a bot. */
+const ROBOTIC_SENTENCES = [
+  /\bas an ai\b[^.!?\n]*[.!?]?/gi,
+  /\b(?:i am|i'm) (?:just )?(?:an? )?(?:ai|virtual|automated) (?:assistant|bot|chatbot)\b[^.!?\n]*[.!?]?/gi,
+  /^(?:thank you|thanks) for (?:reaching out|contacting us|your (?:message|query|enquiry|inquiry))[^.!?\n]*[.!?]\s*/i,
+  /\bi (?:completely |totally )?understand your concern[s]?[.!,]?\s*/gi,
+  /\bplease be informed (?:that )?/gi,
+  /\s*(?:is there )?anything else (?:i|we) can (?:help|assist) you with(?: today)?\s*\?\s*(?:😊|🙂|🙏)?\s*$/i,
+  /\s*(?:please )?(?:feel free to|don'?t hesitate to) (?:ask|reach out|contact us)[^.!?\n]*[.!]?\s*(?:😊|🙂|🙏)?\s*$/i,
+  /\s*(?:please )?let (?:me|us) know if you have any (?:other|more|further) (?:questions|queries)[^.!?\n]*[.!]?\s*(?:😊|🙂|🙏)?\s*$/i,
+  /\s*(?:i )?hope (?:this|that) helps[.!]?\s*(?:😊|🙂)?\s*$/i,
+];
+
+/**
+ * Last pass over an AI-written reply: drops stock bot phrases ("As an AI…",
+ * "Is there anything else I can help you with?"), fixes markdown that
+ * WhatsApp shows literally (**bold**, # headings), and tidies spacing.
+ * Never returns an empty reply: when cleaning would remove everything, the
+ * original is kept. Pure — unit tested.
+ */
+export function polishReply(text: string): string {
+  const original = (text || '').trim();
+  let t = original
+    .replace(/\*\*(.+?)\*\*/g, '*$1*') // WhatsApp bold is *one* asterisk
+    .replace(/__(.+?)__/g, '_$1_')
+    .replace(/^#{1,6}\s+/gm, '')
+    .replace(/^\s*[-*]\s+(?=\S)/gm, '• ');
+  for (const re of ROBOTIC_SENTENCES) t = t.replace(re, ' ');
+  t = t
+    .replace(/[ \t]{2,}/g, ' ')
+    .replace(/ +\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .replace(/^[\s,]+/, '')
+    .trim();
+  return t.length >= 2 ? t : original;
+}
 
 /** Rules for when (and only when) to hand the chat to a person. */
 export const HANDOFF_RULES = `### HANDING OVER TO THE TEAM (only with the customer's consent)
@@ -228,3 +287,43 @@ export async function ensureLanguage(text: string, lang: DetectedLanguage): Prom
 }
 
 export const ALL_FALLBACK_TEXTS = Array.from(new Set(Object.values(FALLBACK_TEXTS)));
+
+const WEEKDAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+/** "Saturday, 5 Dec 2026" for a YYYY-MM-DD day (no time-zone shift). */
+export function dayLabelLong(day: string): string {
+  const d = new Date(`${day}T00:00:00Z`);
+  return `${WEEKDAY_NAMES[d.getUTCDay()]}, ${d.getUTCDate()} ${MONTH_NAMES[d.getUTCMonth()]} ${d.getUTCFullYear()}`;
+}
+
+/**
+ * Calendar lines for the AI to resolve "kal", "parso", "next Monday":
+ * "Saturday 5 Dec = 2026-12-05 (today)". `today` is YYYY-MM-DD in the
+ * business's time zone (the server may run in UTC).
+ */
+export function calendarReference(today: string, days: number): string {
+  return Array.from({ length: days }, (_, i) => {
+    const d = new Date(`${today}T00:00:00Z`);
+    d.setUTCDate(d.getUTCDate() + i);
+    const iso = d.toISOString().slice(0, 10);
+    const tag = i === 0 ? ' (today / aaj)' : i === 1 ? ' (tomorrow / kal)' : i === 2 ? ' (day after / parso)' : '';
+    return `${WEEKDAY_NAMES[d.getUTCDay()]} ${d.getUTCDate()} ${MONTH_NAMES[d.getUTCMonth()]} = ${iso}${tag}`;
+  }).join('\n');
+}
+
+/**
+ * The messages of the current conversation (any order in, newest first out):
+ * everything back to the last silence of `gapMs` (6 h). Details from a chat
+ * weeks ago must not count as "already given".
+ */
+export function currentSession<T extends { createdAt: Date }>(messages: T[], gapMs = 6 * 60 * 60 * 1000): T[] {
+  const sorted = [...messages].sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
+  const out: T[] = [];
+  for (let i = 0; i < sorted.length; i++) {
+    out.push(sorted[i]);
+    const older = sorted[i + 1];
+    if (older && sorted[i].createdAt.getTime() - older.createdAt.getTime() > gapMs) break;
+  }
+  return out;
+}

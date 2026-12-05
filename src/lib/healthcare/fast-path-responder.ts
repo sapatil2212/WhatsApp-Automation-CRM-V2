@@ -13,6 +13,11 @@
  * Greetings, farewells and acknowledgements are deliberately left to the AI
  * so the chat continues naturally instead of receiving a fixed menu.
  *
+ * Only plain, general asks are answered here ("what are your timings?",
+ * "address please"). Anything more specific — a particular day ("open on
+ * Sunday?"), "open now", parking, distance, two questions at once — goes to
+ * the AI, which answers exactly that instead of pasting the whole timetable.
+ *
  * Returns null when nothing matches — the caller proceeds to the AI.
  */
 
@@ -25,12 +30,16 @@ export interface FastPathResult {
 }
 
 const HOURS_PATTERNS = [
-  /\b(timing|timings|hours|open|close|working\s*hours|when.*open|what\s*time.*(open|close))\b/i,
+  /\b(timings?|working\s*hours|opening\s*hours|clinic\s*hours|hours)\b/i,
 ]
 
 const LOCATION_PATTERNS = [
-  /\b(where|location|address|directions?|map|how\s*to\s*reach)\b/i,
+  /\b(address|location|directions?|google\s*maps?|map\s*link|how\s*to\s*reach|where\s+(?:is|are)\s+(?:the\s+|your\s+)?(?:clinic|hospital|you))\b/i,
 ]
+
+/** A particular day, moment or detail: the AI answers exactly that. */
+const SPECIFIC =
+  /\b(today|tonight|tomorrow|now|currently|still|sunday|monday|tuesday|wednesday|thursday|friday|saturday|weekends?|holidays?|aaj|kal|parso|abhi|lunch|break|parking|park|near|nearest|far|distance|from|station|metro|landmark|floor|lift|branch|emergency|24|night)\b/i
 
 const CONTACT_PATTERNS = [
   /\b(phone number|contact number|call you|your number|email|whatsapp\s*number|contact details)\b/i,
@@ -51,8 +60,10 @@ export function tryFastPath(
   const clinical = ['how long', 'how many hours', 'how much time', 'duration', 'pain', 'hurt', 'fee', 'price', 'cost', 'charge']
   if (clinical.some((kw) => lower.includes(kw))) return null
 
-  // Long or multi-part messages are complex queries.
-  if (text.length > 100 || (text.match(/\?/g) || []).length > 1) return null
+  // Long, multi-part or specific messages need a precise answer from the AI.
+  if (text.length > 80 || text.split(/\s+/).length > 10 || (text.match(/\?/g) || []).length > 1) return null
+  if (/\b(and|also|plus)\b/i.test(lower)) return null
+  if (SPECIFIC.test(lower)) return null
 
   const c: any = ctx.clinic || {}
 
@@ -139,8 +150,12 @@ function matchFAQ(lowerMessage: string, faqs: any[]): { question: string; answer
     let hits = 0
     for (const kw of keywords) if (lowerMessage.includes(kw)) hits++
 
+    // A loose match answers a different question than the one asked, so it
+    // takes two keywords covering half the FAQ, or a one-keyword FAQ on a very
+    // short message; everything else goes to the AI.
     const hitRatio = hits / keywords.length
-    if (hits >= 2 || (hits >= 1 && hitRatio >= 0.6)) {
+    const short = lowerMessage.split(/\s+/).length <= 5
+    if ((hits >= 2 && hitRatio >= 0.5) || (keywords.length === 1 && hits === 1 && short)) {
       const score = hits + hitRatio
       if (!bestMatch || score > bestMatch.score) bestMatch = { question: faq.question, answer: faq.answer, score }
     }

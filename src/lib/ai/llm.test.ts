@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { buildTurns, callLLM, inferTaskCriticality } from './llm';
+import { buildTurns, callLLM, inferTaskCriticality, replyCriticality } from './llm';
 
 const ok = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } });
 const fail = (status: number, text = 'error') => new Response(text, { status });
@@ -121,5 +121,15 @@ describe('inferTaskCriticality', () => {
   });
   it('uses the capable default for normal questions', () => {
     expect(inferTaskCriticality('Which doctor should I see for my child and when is she available?')).toBe('standard');
+  });
+});
+
+describe('replyCriticality', () => {
+  it('uses the fast model only for pure acknowledgements', () => {
+    for (const t of ['ok', 'thanks', 'hi', '👍', 'haan']) expect(replyCriticality(t), t).toBe('basic');
+  });
+  it('uses the capable model for short real questions and answers', () => {
+    for (const t of ['Sunday open', 'Dr Shah kal hain', '2', 'Riya Patil', 'kal 5 baje']) expect(replyCriticality(t), t).toBe('standard');
+    expect(replyCriticality('chest pain since morning')).toBe('critical');
   });
 });

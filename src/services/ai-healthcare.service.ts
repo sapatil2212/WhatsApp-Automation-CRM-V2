@@ -9,7 +9,7 @@ import {
   invalidateAppointmentsCache,
 } from '@/lib/healthcare/clinic-cache'
 import { tryFastPath } from '@/lib/healthcare/fast-path-responder'
-import { callLLM, inferTaskCriticality, parseJSONFromLLM } from '@/lib/ai/llm'
+import { callLLM, inferTaskCriticality, parseJSONFromLLM, replyCriticality } from '@/lib/ai/llm'
 import { normalizeDigits, languageInstruction, type DetectedLanguage } from '@/lib/ai/language'
 import {
   buildMemory,
@@ -20,6 +20,11 @@ import {
   humanIsActive,
   localizeText,
   localizedCanned,
+  calendarReference,
+  currentSession,
+  dayLabelLong,
+  polishReply,
+  REPLY_ACCURACY_RULES,
   wantsHuman,
 } from '@/lib/ai/conversation-kit'
 import { AiUnavailableError } from '@/lib/ai/outcome'
@@ -173,7 +178,6 @@ function formatDocName(name: string): string {
 
 
 const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
-const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 
 // ─── Server-side booking context extractor ────────────────────────────────
 const MONTHS_FULL  = ['january','february','march','april','may','june','july','august','september','october','november','december']
@@ -551,7 +555,7 @@ export async function processHealthcareAIMessage(options: {
 
   // ─── Step 4: Dynamic data (free slots, departments, this patient's visits) ─
   const now = new Date()
-  const todayStr = getLocalDateString(now)
+  const todayStr = todayIn(CLINIC_TIME_ZONE)
 
   let upcomingAppointments = getCachedAppointments(clinic.id)
   const [apptsLoaded, departments, patientAppointments] = await Promise.all([
@@ -582,7 +586,8 @@ export async function processHealthcareAIMessage(options: {
   }
 
   // ── Booking details already given earlier in the chat
-  const confirmedCtx = extractBookingContext(recentMessages ?? [], doctors ?? [])
+  // Only this conversation's messages: a date or time from a booking weeks ago is not "already given".
+  const confirmedCtx = extractBookingContext(currentSession(recentMessages ?? []), doctors ?? [])
   if (confirmedCtx.patient_name) currentBookingState.patient_name = confirmedCtx.patient_name
   if (confirmedCtx.patient_age) currentBookingState.patient_age = confirmedCtx.patient_age
   if (confirmedCtx.reason_for_visit) currentBookingState.reason_for_visit = confirmedCtx.reason_for_visit
@@ -661,10 +666,10 @@ export async function processHealthcareAIMessage(options: {
     freeSlotsContext = localFreeSlots({ doctors, timings, clinic, upcomingAppointments: upcomingAppointments || [], days: next7Days, todayStr })
   }
 
-  const dateReferenceCalendar = next7Days
-    .map((d, i) => `${WEEKDAYS[d.getDay()]} ${MONTHS[d.getMonth()]} ${d.getDate()} = ${getLocalDateString(d)}${i === 0 ? ' (today)' : i === 1 ? ' (tomorrow)' : ''}`)
-    .join('\n')
-  const todayLabel = `${WEEKDAYS[now.getDay()]}, ${MONTHS[now.getMonth()]} ${now.getDate()}, ${now.getFullYear()}`
+  // In the clinic's time zone (the server may run in UTC: just after midnight
+  // in India it would still be "yesterday"), and two weeks so "next Friday" resolves.
+  const dateReferenceCalendar = calendarReference(todayIn(CLINIC_TIME_ZONE), 14)
+  const todayLabel = dayLabelLong(todayIn(CLINIC_TIME_ZONE))
   const currentTime = now.toLocaleTimeString('en-IN', { timeZone: CLINIC_TIME_ZONE, hour: '2-digit', minute: '2-digit' })
 
   const escalationHints = keywordList(aiSettings.escalationKeywords).filter((k) => !/^doctors?$/i.test(k.trim()))
@@ -676,6 +681,9 @@ export async function processHealthcareAIMessage(options: {
 ${languageInstruction(lang)}
 
 ${HUMAN_STYLE_RULES}
+
+${REPLY_ACCURACY_RULES}
+- Clinic specifics: before saying a doctor is or isn't available on a day, check that doctor's days, leave and FREE SLOTS, and quote real free times. A fee question about a doctor gets that doctor's fee. "Is the clinic open on X?" → check WORKING HOURS and closures for that exact date.
 
 ### WHERE THIS CHAT CAME FROM
 ${options.replyContext?.promptBlock ?? 'Normal WhatsApp message. Work out what they want from their message and the conversation.'}
@@ -712,7 +720,7 @@ ${servicesContext || 'Not listed.'}
 ${faqsContext || 'None.'}
 
 ### DATE & TIME
-Now: ${todayLabel}, ${currentTime} (India time). You reply 24/7 — even outside clinic hours, help fully.
+Now: ${todayLabel}, ${currentTime} (India time). You reply 24/7 — even outside clinic hours, help fully. Resolve "today", "kal", "parso", "next Monday" with this calendar:
 ${dateReferenceCalendar}
 
 ### THIS PATIENT
@@ -743,8 +751,8 @@ ${escalationHints.length ? `- Phrases this clinic treats as "wants a person": ${
 - Cancel or move an existing visit → intent "cancel_appointment" / "reschedule_appointment".
 
 ### OUTPUT
-Return ONLY this JSON object:
-{"detected_intent":"greeting|appointment_booking|cancel_appointment|reschedule_appointment|doctor_info|timings|pricing|location|general_query|feedback|small_talk|emergency|human_handoff|decline_handoff","ai_response":"your WhatsApp reply, in the patient's language","confidence_score":0.0-1.0,"booking_details":{"patient_name":"","patient_age":"","reason_for_visit":"","department":"","doctor_name":"","date":"","time":""}}`
+Return ONLY this JSON object. Fill "understanding" first — one short line on what the patient means and every question they asked — then write ai_response so it answers all of it.
+{"understanding":"","detected_intent":"greeting|appointment_booking|cancel_appointment|reschedule_appointment|doctor_info|timings|pricing|location|general_query|feedback|small_talk|emergency|human_handoff|decline_handoff","ai_response":"your WhatsApp reply, in the patient's language","confidence_score":0.0-1.0,"booking_details":{"patient_name":"","patient_age":"","reason_for_visit":"","department":"","doctor_name":"","date":"","time":""}}`
 
   let openAIResult: OpenAIResponse | null = null
   try {
@@ -754,7 +762,7 @@ Return ONLY this JSON object:
       jsonMode: true,
       maxTokens: 900,
       temperature: 0.4,
-      taskCriticality: inferTaskCriticality(messageText),
+      taskCriticality: replyCriticality(messageText),
       timeoutMs: 20_000,
       deadlineMs: 45_000,
     })
@@ -763,10 +771,10 @@ Return ONLY this JSON object:
       log.warn('LLM unavailable or unparseable', { logs: llm.debugLogs.slice(-6) })
       throw new AiUnavailableError('LLM unavailable or unparseable')
     }
-    log.info('ai reply generated', { provider: llm.provider, model: llm.model, tokens: llm.tokensUsed, lang: lang.code, ms: Date.now() - startTime })
+    log.info('ai reply generated', { provider: llm.provider, model: llm.model, tokens: llm.tokensUsed, lang: lang.code, ms: Date.now() - startTime, understood: String(parsed.understanding ?? '').slice(0, 200) })
     openAIResult = {
       detected_intent: String(parsed.detected_intent || 'general_query'),
-      ai_response: parsed.ai_response.trim(),
+      ai_response: polishReply(parsed.ai_response),
       confidence_score: parsed.confidence_score !== undefined ? Number(parsed.confidence_score) || 0 : 1,
       is_escalation: false,
       booking_details: parsed.booking_details || {},

@@ -204,6 +204,19 @@ export function inferTaskCriticality(input: string): TaskCriticality {
   return 'standard';
 }
 
+/**
+ * Tier for writing a customer-facing reply. Only greetings, thanks, yes/no
+ * and other pure acknowledgements go to the fast model; any real message —
+ * even a short one like "Dr Shah kal hain?" or "Sunday open" — needs the
+ * capable model to read the chat and the business facts correctly.
+ */
+export function replyCriticality(input: string): TaskCriticality {
+  const text = (input || '').trim();
+  const tier = inferTaskCriticality(text);
+  if (tier !== 'basic') return tier;
+  return text.length <= 40 && SIMPLE_REPLY.test(text) && !/^[\d\s:./-]+$/.test(text) ? 'basic' : 'standard';
+}
+
 function claudeModelsFor(opts?: CallOptions): string[] {
   if (opts?.model && opts.provider === 'anthropic') return [opts.model];
   switch (opts?.taskCriticality ?? 'standard') {

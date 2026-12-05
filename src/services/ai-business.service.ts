@@ -1,8 +1,8 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { getLogger, systemDb, tenantDb } from '@/server/kernel'
-import { callLLM, inferTaskCriticality, parseJSONFromLLM } from '@/lib/ai/llm'
+import { callLLM, parseJSONFromLLM, replyCriticality } from '@/lib/ai/llm'
 import { languageInstruction } from '@/lib/ai/language'
-import { buildMemory, declinesHuman, ensureLanguage, HANDOFF_RULES, HUMAN_STYLE_RULES, humanIsActive, localizeText, localizedCanned, wantsHuman } from '@/lib/ai/conversation-kit'
+import { buildMemory, calendarReference, dayLabelLong, declinesHuman, ensureLanguage, HANDOFF_RULES, HUMAN_STYLE_RULES, humanIsActive, localizeText, localizedCanned, polishReply, REPLY_ACCURACY_RULES, wantsHuman } from '@/lib/ai/conversation-kit'
 import { notifyTenant } from '@/server/services/booking-notify'
 import { AiUnavailableError } from '@/lib/ai/outcome'
 import type { ReplyContext } from '@/lib/ai/reply-context'
@@ -183,25 +183,14 @@ export async function processBusinessAIMessage(options: {
     }
   }
 
-  // Get current date & time info in India (IST)
+  // Current date & time in India (IST). The server may run in UTC, so the
+  // calendar is built from the IST date, two weeks ahead for "next Friday".
   const nowTime = new Date()
-  const daysOfWeek = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
-  const currentDay = daysOfWeek[nowTime.getDay()]
-  const currentDateStr = nowTime.toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'full' })
+  const todayIst = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(nowTime)
+  const currentDay = dayLabelLong(todayIst).split(',')[0]
+  const currentDateStr = dayLabelLong(todayIst)
   const currentTimeStr = nowTime.toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', timeStyle: 'short' })
-  
-  // Format next 7 days calendar window for resolving relative days
-  const calendarWindow = []
-  for (let i = 0; i < 7; i++) {
-    const d = new Date()
-    d.setDate(d.getDate() + i)
-    const dayName = daysOfWeek[d.getDay()]
-    const yyyy = d.getFullYear()
-    const mm = String(d.getMonth() + 1).padStart(2, '0')
-    const dd = String(d.getDate()).padStart(2, '0')
-    calendarWindow.push(`- ${dayName}: ${yyyy}-${mm}-${dd}${i === 0 ? ' (Today)' : i === 1 ? ' (Tomorrow)' : ''}`)
-  }
-  const calendarContext = calendarWindow.join('\n')
+  const calendarContext = calendarReference(todayIst, 14)
 
   // Build prompts contexts
   const servicesContext = services
@@ -249,7 +238,7 @@ ${workingHoursText}
 ### CURRENT DATE, TIME & CALENDAR WINDOW (Use this to resolve relative dates like "tomorrow" or "next Monday" to YYYY-MM-DD):
 Current Time: ${currentDay}, ${currentDateStr} at ${currentTimeStr}
 
-7-Day Calendar Reference:
+Calendar (resolve "today", "kal", "parso", "next Monday" with it):
 ${calendarContext}
 
 ### SERVICES OFFERED:
@@ -264,6 +253,8 @@ ${faqsContext || 'Answer customer queries politely according to business guideli
 ${languageInstruction(lang)}
 
 ${HUMAN_STYLE_RULES}
+
+${REPLY_ACCURACY_RULES}
 
 ### WHERE THIS CHAT CAME FROM
 ${options.replyContext?.promptBlock ?? 'Normal WhatsApp message. Work out what they want from their message and the conversation.'}
@@ -296,8 +287,8 @@ ${BUSINESS_INTENTS.join(', ')}.
 - "offer_or_campaign_response": they are responding to a campaign or ad offer described above.
 - "book_appointment": fill booking_details when they want to book.
 
-### OUTPUT — return ONLY this JSON object:
-{"detected_intent":"one of the intents","ai_response":"your WhatsApp reply, in the customer's language","confidence_score":0.0-1.0,"booking_details":{"contact_name":"","preferred_date":"YYYY-MM-DD","preferred_time":"HH:MM","notes":""}}
+### OUTPUT — return ONLY this JSON object. Fill "understanding" first — one short line on what the customer means and every question they asked — then write ai_response so it answers all of it.
+{"understanding":"","detected_intent":"one of the intents","ai_response":"your WhatsApp reply, in the customer's language","confidence_score":0.0-1.0,"booking_details":{"contact_name":"","preferred_date":"YYYY-MM-DD","preferred_time":"HH:MM","notes":""}}
 Omit booking_details unless detected_intent is book_appointment.
 `
 
@@ -305,7 +296,7 @@ Omit booking_details unless detected_intent is book_appointment.
     const llm = await callLLM(messageText, {
       systemPrompt,
       history: memory.history,
-      taskCriticality: inferTaskCriticality(messageText),
+      taskCriticality: replyCriticality(messageText),
       maxTokens: 900,
       temperature: 0.4,
       jsonMode: true,
@@ -319,7 +310,7 @@ Omit booking_details unless detected_intent is book_appointment.
     }
     log.info('ai reply generated', { provider: llm.provider, model: llm.model, tokens: llm.tokensUsed, lang: lang.code })
     result.confidence_score = Number(result.confidence_score) || 0
-    result.ai_response = await ensureLanguage(result.ai_response.trim(), lang)
+    result.ai_response = await ensureLanguage(polishReply(result.ai_response), lang)
     const intent = String(result.detected_intent || 'other')
 
     // Opt-out: tag the contact so campaigns can exclude them, confirm once.

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildMemory, declinesHuman, humanIsActive, wantsHuman } from './conversation-kit';
+import { buildMemory, calendarReference, currentSession, dayLabelLong, declinesHuman, humanIsActive, polishReply, wantsHuman } from './conversation-kit';
 
 const at = (min: number) => new Date(Date.UTC(2026, 10, 26, 17, 0) + min * 60_000);
 
@@ -66,5 +66,43 @@ describe('buildMemory', () => {
       { role: 'user', content: '[sent a photo]' },
       { role: 'assistant', content: 'Thanks!' },
     ]);
+  });
+});
+
+describe('polishReply', () => {
+  it('drops stock bot phrases but keeps the answer', () => {
+    expect(polishReply('Thank you for reaching out! Yes, we are open on Sunday from 10 AM to 1 PM. Is there anything else I can help you with?')).toBe(
+      'Yes, we are open on Sunday from 10 AM to 1 PM.',
+    );
+    expect(polishReply('As an AI, I cannot see the doctor. Dr. Shah is free at 11:30 tomorrow.')).toBe('Dr. Shah is free at 11:30 tomorrow.');
+    expect(polishReply('I understand your concern. Please visit us soon. Feel free to reach out anytime! 😊')).toBe('Please visit us soon.');
+    expect(polishReply('Sure! Hope this helps!')).toBe('Sure!');
+  });
+
+  it('turns markdown into WhatsApp formatting', () => {
+    expect(polishReply('## Timings\n**Mon–Sat:** 10–7\n- Sunday closed')).toBe('Timings\n*Mon–Sat:* 10–7\n• Sunday closed');
+  });
+
+  it('never empties a reply and leaves normal text alone', () => {
+    expect(polishReply('Is there anything else I can help you with?')).toBe('Is there anything else I can help you with?');
+    expect(polishReply('Haan ji, kal 11 baje Dr. Shah free hain 😊')).toBe('Haan ji, kal 11 baje Dr. Shah free hain 😊');
+    expect(polishReply('*Bold* stays *bold*')).toBe('*Bold* stays *bold*');
+  });
+});
+
+describe('calendar and current session', () => {
+  it('builds the calendar from the business day, not the server clock', () => {
+    const lines = calendarReference('2026-12-06', 14).split('\n');
+    expect(lines).toHaveLength(14);
+    expect(lines[0]).toBe('Sunday 6 Dec = 2026-12-06 (today / aaj)');
+    expect(lines[1]).toBe('Monday 7 Dec = 2026-12-07 (tomorrow / kal)');
+    expect(lines[13]).toBe('Saturday 19 Dec = 2026-12-19');
+    expect(dayLabelLong('2026-12-31')).toBe('Thursday, 31 Dec 2026');
+  });
+
+  it('keeps only the messages since the last long silence', () => {
+    const msgs = [at(-60 * 24 * 20), at(-60 * 24 * 20 + 2), at(-10), at(-5), at(0)].map((createdAt, i) => ({ id: i, createdAt }));
+    expect(currentSession(msgs).map((m) => m.id)).toEqual([4, 3, 2]);
+    expect(currentSession([])).toEqual([]);
   });
 });
