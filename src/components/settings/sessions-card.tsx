@@ -35,8 +35,13 @@ async function readError(res: Response): Promise<string> {
   return body?.error?.message || body?.message || `Request failed (${res.status}).`;
 }
 
+// A loopback address means the request came from this machine (local
+// development) or through a reverse proxy that did not pass the client IP on.
+const LOOPBACK = /^(::1|127\.\d+\.\d+\.\d+|localhost)$/;
+
 function whereText(s: ActiveSession): string {
-  return [s.ipAddress, s.location].filter(Boolean).join(' · ') || 'Location unknown';
+  const ip = s.ipAddress && LOOPBACK.test(s.ipAddress) ? 'Local connection' : s.ipAddress;
+  return [ip, s.location].filter(Boolean).join(' · ') || 'Location unknown';
 }
 
 function lastActiveText(s: ActiveSession): string {

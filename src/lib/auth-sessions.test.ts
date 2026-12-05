@@ -97,6 +97,19 @@ describe('listActiveSessions', () => {
   });
 });
 
+describe('listActiveSessions hides sessions no browser can use', () => {
+  it('drops a live session with no refresh token left, unless it was active in the last 15 minutes', async () => {
+    seedSession('held', 'u1');
+    seedSession('replaced', 'u1', { lastActiveAt: new Date(NOW.getTime() - 20 * 60 * 1000) });
+    seedSession('just-used', 'u1', { lastActiveAt: new Date(NOW.getTime() - 5 * 60 * 1000) });
+    // Neither of the last two still has a refresh token (e.g. its browser signed in again).
+    fake.refreshToken.rows.splice(0, fake.refreshToken.rows.length, ...fake.refreshToken.rows.filter((r) => r.sessionId === 'held'));
+
+    const rows = await listActiveSessions('u1', NOW);
+    expect(rows.map((r) => r.id).sort()).toEqual(['held', 'just-used']);
+  });
+});
+
 describe('revokeUserSessions', () => {
   it('revokes the session, deletes its refresh tokens, remembers it and drops its sockets', async () => {
     seedSession('a', 'u1');

@@ -22,6 +22,8 @@ import type { ClientInfo } from './user-agent';
 export const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 /** `lastActiveAt` is written at most this often per session. */
 export const TOUCH_INTERVAL_MS = 5 * 60 * 1000;
+/** Lifetime of an access token: how long a session can still be used with no refresh token left. */
+const ACCESS_TOKEN_TTL_MS = 15 * 60 * 1000;
 
 export interface SessionState {
   id: string;
@@ -101,9 +103,20 @@ export async function extendSession(sessionId: string, userId: string, now: Date
     .catch((error: unknown) => console.error('[sessions] extend failed:', error));
 }
 
+/**
+ * Sessions a browser can still use: live, and either holding a refresh token
+ * or active recently enough that its access token may not have expired.
+ * A session whose refresh token is gone (signed out elsewhere, or a sign-in
+ * that was immediately replaced) is not shown as a device.
+ */
 export async function listActiveSessions(userId: string, now: Date = new Date()): Promise<SessionRecord[]> {
   return prisma.userSession.findMany({
-    where: { userId, revokedAt: null, expiresAt: { gt: now } },
+    where: {
+      userId,
+      revokedAt: null,
+      expiresAt: { gt: now },
+      OR: [{ refreshTokens: { some: {} } }, { lastActiveAt: { gt: new Date(now.getTime() - ACCESS_TOKEN_TTL_MS) } }],
+    },
     orderBy: { lastActiveAt: 'desc' },
     take: 100,
     select: {

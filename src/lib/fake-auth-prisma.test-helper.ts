@@ -7,6 +7,9 @@
 type Row = Record<string, unknown>;
 type Where = Record<string, unknown>;
 
+/** Rows related to `row` through relation `key`, for `{ key: { some: {} } }` filters. */
+type RelationResolver = (row: Row, key: string) => Row[] | undefined;
+
 function matchValue(value: unknown, cond: unknown): boolean {
   if (cond !== null && typeof cond === 'object' && !(cond instanceof Date)) {
     const c = cond as Record<string, unknown>;
@@ -20,10 +23,14 @@ function matchValue(value: unknown, cond: unknown): boolean {
   return value === cond;
 }
 
-export function matches(row: Row, where: Where = {}): boolean {
+export function matchesWhere(row: Row, where: Where = {}, relation?: RelationResolver): boolean {
   return Object.entries(where).every(([key, cond]) => {
-    if (key === 'NOT') return !matches(row, cond as Where);
-    if (key === 'OR') return (cond as Where[]).some((w) => matches(row, w));
+    if (key === 'NOT') return !matchesWhere(row, cond as Where, relation);
+    if (key === 'OR') return (cond as Where[]).some((w) => matchesWhere(row, w, relation));
+    const related = relation?.(row, key);
+    if (related && cond && typeof cond === 'object' && 'some' in cond) {
+      return related.some((r) => matchesWhere(r, (cond as { some: Where }).some));
+    }
     return matchValue(row[key], cond);
   });
 }
@@ -35,8 +42,9 @@ function pick(row: Row, select?: Record<string, unknown>): Row {
   return out;
 }
 
-function table(rows: Row[], idPrefix: string) {
+function table(rows: Row[], idPrefix: string, relation?: RelationResolver) {
   let seq = 0;
+  const matches = (row: Row, where?: Where) => matchesWhere(row, where, relation);
   return {
     rows,
     findUnique: async ({ where, select }: { where: Where; select?: Record<string, unknown> }) => {
@@ -69,8 +77,11 @@ function table(rows: Row[], idPrefix: string) {
 }
 
 export function createFakeAuthPrisma() {
-  const userSession = table([], 'sess');
-  const refreshToken = table([], 'rt');
+  const tokenRows: Row[] = [];
+  const userSession = table([], 'sess', (row, key) =>
+    key === 'refreshTokens' ? tokenRows.filter((t) => t.sessionId === row.id) : undefined,
+  );
+  const refreshToken = table(tokenRows, 'rt');
   const users: Row[] = [];
   // Rotation reads the token's user through the relation.
   const findToken = refreshToken.findUnique;
@@ -86,6 +97,7 @@ export function createFakeAuthPrisma() {
     refreshToken,
     user: {
       rows: users,
+      findUnique: async ({ where }: { where: Where }) => users.find((u) => matchesWhere(u, where)) ?? null,
       update: async () => ({}),
     },
     $transaction: async (ops: Array<Promise<unknown>>) => Promise.all(ops),

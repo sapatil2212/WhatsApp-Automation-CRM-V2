@@ -211,6 +211,15 @@ globalStore.rotatedTokens = globalStore.rotatedTokens || new Map<string, {
 
 const rotatedTokens = globalStore.rotatedTokens;
 
+type RotationResult = { accessToken: string, refreshToken: string, user: TokenPayload }
+
+// Rotations in progress, by refresh token. Parallel requests that arrive
+// with the same expired access token share one rotation instead of racing:
+// racing rotations each created a session (one then orphaned) and all but
+// one failed, signing those requests out.
+globalStore.rotationsInFlight = globalStore.rotationsInFlight || new Map<string, Promise<RotationResult | null>>();
+const rotationsInFlight: Map<string, Promise<RotationResult | null>> = globalStore.rotationsInFlight;
+
 // Clear entries older than 1 minute to prevent memory leak
 function cleanRotatedTokens() {
   const now = Date.now();
@@ -243,6 +252,26 @@ export async function rotateRefreshToken(token: string): Promise<{ accessToken: 
     };
   }
 
+  const running = rotationsInFlight.get(token)
+  if (running) {
+    const shared = await running
+    // The rotation set cookies on its own response; set them on this one too.
+    if (shared) await setAuthCookies(shared.accessToken, shared.refreshToken)
+    return shared
+  }
+
+  const rotation = rotateStoredToken(token, payload)
+  rotationsInFlight.set(token, rotation)
+  try {
+    return await rotation
+  } finally {
+    rotationsInFlight.delete(token)
+  }
+}
+
+async function rotateStoredToken(token: string, payload: TokenPayload): Promise<RotationResult | null> {
+  // Set when this rotation starts a session, so a failure can remove it again.
+  let createdSessionId: string | null = null
   try {
     // 2. Check if token exists in DB. The session link is read from the
     // signed `sid` claim, not the row, so this query also works before the
@@ -306,6 +335,7 @@ export async function rotateRefreshToken(token: string): Promise<{ accessToken: 
       }
     } else {
       sessionId = await createUserSession(existingToken.user.id, await currentClientInfo())
+      createdSessionId = sessionId
     }
 
     // 4. User information
@@ -352,6 +382,10 @@ export async function rotateRefreshToken(token: string): Promise<{ accessToken: 
     }
   } catch (error) {
     console.error('[rotateRefreshToken] Error:', error)
+    // Do not leave a session behind that no browser holds.
+    if (createdSessionId) {
+      await prisma.userSession.deleteMany({ where: { id: createdSessionId, userId: payload.userId } }).catch(() => {})
+    }
     return null
   }
 }

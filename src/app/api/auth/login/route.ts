@@ -1,9 +1,19 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
-import { verifyPassword, startSignedInSession } from '@/lib/auth'
-import { pruneUserSessions } from '@/lib/auth-sessions'
+import { verifyPassword, startSignedInSession, verifyAccessToken, verifyRefreshToken } from '@/lib/auth'
+import { pruneUserSessions, revokeUserSessions } from '@/lib/auth-sessions'
 import { clientInfoFromHeaders } from '@/lib/user-agent'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
+
+/** The session this browser already holds, from its signed auth cookies. */
+function sessionInCookies(req: NextRequest): { userId: string; sid: string } | null {
+  const refresh = req.cookies.get('refreshToken')?.value
+  const access = req.cookies.get('accessToken')?.value
+  for (const payload of [refresh ? verifyRefreshToken(refresh) : null, access ? verifyAccessToken(access) : null]) {
+    if (payload?.sid && payload.userId) return { userId: payload.userId, sid: payload.sid }
+  }
+  return null
+}
 
 export async function POST(req: NextRequest) {
   try {
@@ -62,6 +72,13 @@ export async function POST(req: NextRequest) {
     // 4. Start a new sign-in session on this device. Other devices stay
     // signed in; the user can end them under Settings → Active sessions.
     await pruneUserSessions(user.id)
+    // Signing in again in this browser replaces the session it held before
+    // (whichever account that was), instead of leaving it listed as a second
+    // device. The cookies are signed, so they can only name their own session.
+    const previous = sessionInCookies(req)
+    if (previous) {
+      await revokeUserSessions(previous.userId, { sessionIds: [previous.sid] }).catch(() => {})
+    }
     await startSignedInSession(
       { userId: user.id, email: user.email, role: user.role },
       clientInfoFromHeaders(req.headers)

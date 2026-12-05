@@ -175,6 +175,29 @@ describe('rotateRefreshToken with sessions', () => {
     expect(fake.userSession.rows.find((r) => r.id === 's2')?.revokedAt).toBeNull();
   });
 
+  it('shares one rotation between parallel requests: one session, every request signed in', async () => {
+    const { refresh } = signIn();
+
+    const results = await Promise.all([rotateRefreshToken(refresh), rotateRefreshToken(refresh), rotateRefreshToken(refresh)]);
+
+    expect(results.every((r) => r !== null)).toBe(true);
+    expect(new Set(results.map((r) => r!.refreshToken)).size).toBe(1);
+    expect(fake.userSession.rows).toHaveLength(1);
+    expect(fake.refreshToken.rows).toHaveLength(1);
+  });
+
+  it('removes the session it started when the rotation then fails', async () => {
+    const { refresh } = signIn();
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    fake.$transaction = async () => {
+      throw new Error('Record to delete does not exist.');
+    };
+
+    await expect(rotateRefreshToken(refresh)).resolves.toBeNull();
+    expect(fake.userSession.rows).toHaveLength(0);
+    spy.mockRestore();
+  });
+
   it('attaches a token from before sessions were tracked to a new session with this client', async () => {
     const { refresh } = signIn();
 

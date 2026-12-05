@@ -6,7 +6,6 @@ import Link from "next/link";
 import { AnimatePresence } from "framer-motion";
 import { CreditCard, Eye, EyeOff, Loader2 } from "lucide-react";
 
-import { createClient } from "@/lib/supabase/client";
 import { Input } from "@/components/ui/input";
 import { AuthShell } from "@/components/auth/auth-shell";
 import { AuthField, AuthNotice, authInputClass, authPrimaryButton } from "@/components/auth/auth-field";
@@ -34,7 +33,6 @@ function LoginPageInner() {
   const [checkingSession, setCheckingSession] = useState(true);
   const router = useRouter();
   const searchParams = useSearchParams();
-  const supabase = createClient();
 
   const isVerified = searchParams.get("verified") === "true";
   const errorParam = searchParams.get("error");
@@ -110,12 +108,9 @@ function LoginPageInner() {
         return;
       }
 
-      const { error: authError } = await supabase.auth.signInWithPassword({ email: email.trim(), password });
-      if (authError) {
-        setFieldErrors({ password: authError.message || "Incorrect email or password." });
-        setLoading(false);
-        return;
-      }
+      // The response above already set the session cookies. (A second
+      // sign-in through the Supabase compat client used to follow here; it
+      // posted to /api/auth/login again and created a duplicate session.)
       router.replace(redirectTo);
     } catch (err) {
       setError((err instanceof Error && err.message) || "Something went wrong. Please try again.");
