@@ -22,6 +22,12 @@ export interface ConversationMemory {
   lastAgentAt: Date | null;
   /** Language to answer in. */
   language: DetectedLanguage;
+  /**
+   * Messages older than the turns sent to the model, condensed (newest last),
+   * so a long chat keeps its context without sending every message. Empty for
+   * short chats.
+   */
+  earlierSummary: string;
 }
 
 const GAP_MS = 6 * 60 * 60 * 1000;
@@ -63,7 +69,20 @@ export function buildMemory(messages: StoredMessage[], currentText: string, opts
       break;
     }
   }
-  const recent = sorted.slice(-(opts?.maxTurns ?? 24));
+  const maxTurns = opts?.maxTurns ?? 24;
+  const recent = sorted.slice(-maxTurns);
+  // Older messages, condensed: who said what, shortened, the latest dozen.
+  const earlierSummary = sorted
+    .slice(0, Math.max(0, sorted.length - maxTurns))
+    .slice(-12)
+    .map((m) => {
+      const body = ((m.contentText || '').trim() || mediaLabel(m.contentType)).replace(/\s+/g, ' ');
+      if (!body) return '';
+      const who = m.senderType === 'customer' ? 'Customer' : m.senderType === 'agent' ? 'Team member' : 'Assistant';
+      return `- ${m.createdAt.toISOString().slice(0, 10)} ${who}: ${body.length > 120 ? `${body.slice(0, 117)}…` : body}`;
+    })
+    .filter(Boolean)
+    .join('\n');
 
   const history: ChatTurn[] = [];
   let prev: Date | null = null;
@@ -88,6 +107,7 @@ export function buildMemory(messages: StoredMessage[], currentText: string, opts
     earlierCustomerTexts,
     lastAgentAt: agentTimes.length ? agentTimes[agentTimes.length - 1] : null,
     language: resolveLanguage(current, earlierCustomerTexts),
+    earlierSummary,
   };
 }
 

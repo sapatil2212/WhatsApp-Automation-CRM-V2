@@ -177,8 +177,10 @@ describe('replying to a reminder', () => {
     expect((await advance(reminded, 'not now', flow, NOW.getTime())).kind).toBe('exit');
   });
 
-  it('a time answer books straight away', async () => {
+  it('a time answer goes to the read-back, and "yes" books it', async () => {
     const r = await advance(reminded, '11 am', flow, NOW.getTime());
-    expect(r.kind).toBe('book');
+    if (r.kind !== 'reply') throw new Error(`expected the read-back, got ${r.kind}`);
+    expect(r.state).toMatchObject({ awaiting: 'confirm_booking', time: '11:00' });
+    expect((await advance(r.state, 'yes', flow, NOW.getTime())).kind).toBe('book');
   });
 });

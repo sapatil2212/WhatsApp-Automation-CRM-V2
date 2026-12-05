@@ -94,7 +94,7 @@ describe('conversation 1 — one detail at a time, sounds human', () => {
   });
 
   it('name + age → department (with doctors) → doctor → date → slots → booked', async () => {
-    const { last, transcript } = await chat('Want to book appointment', ['Swapnil patil 26', 'Dermatology Department', 'Dr. Ana', '20 nov', '2']);
+    const { last, transcript } = await chat('Want to book appointment', ['Swapnil patil 26', 'Dermatology Department', 'Dr. Ana', '20 nov', '2', 'yes']);
     // "Swapnil patil 26" → both understood, then the department list
     expect(transcript[1]).toContain('Okay Swapnil, which *department*');
     expect(transcript[1]).toContain('*Dentist* — Dr. Swapnil Patil');
@@ -109,7 +109,10 @@ describe('conversation 1 — one detail at a time, sounds human', () => {
     // Slots for that date
     expect(transcript[4]).toContain('available times with Dr. Ana Rao on *tomorrow (Fri, 20 Nov)*');
     expect(transcript[4]).toContain('5:00 PM');
-    // Picking a slot books it
+    // Picking a slot reads everything back; only a clear "yes" books it
+    expect(transcript[5]).toBe(
+      'Please confirm your appointment:\n\n👤 Swapnil Patil (26)\n🩺 Dr. Ana Rao\n📅 tomorrow (Fri, 20 Nov) · 10:30 AM\n\nReply *Yes* to book it, or tell me what to change.',
+    );
     expect(last.kind).toBe('book');
     if (last.kind === 'book') {
       expect(last.state).toMatchObject({ name: 'Swapnil Patil', age: '26', departmentId: 'd-skin', doctorId: 'doc-ana', date: '2026-11-20', time: '10:30' });
@@ -143,7 +146,7 @@ describe('conversation 1 — one detail at a time, sounds human', () => {
   });
 
   it('books a typed time that matches a free slot', async () => {
-    const { last } = await chat('book appointment', ['Riya 30', '1', 'tomorrow', '5:30 pm']);
+    const { last } = await chat('book appointment', ['Riya 30', '1', 'tomorrow', '5:30 pm', 'yes please']);
     expect(last.kind).toBe('book');
     if (last.kind === 'book') expect(last.state.time).toBe('17:30');
   });
@@ -166,14 +169,19 @@ describe('conversation 2 — details given up front', () => {
   it('then one reply with everything goes straight to the slots, and a time books it', async () => {
     const { transcript, last } = await chat('Hello i want to book appointment for tomorrow', ['Swapnil Patil, 26, dermatology, Dr Minal']);
     expect(transcript[1]).toContain('available times with Dr. Minal Patil on *tomorrow');
-    const booked = await advance(reply(last).state, '10 am', data());
+    const confirm = reply(await advance(reply(last).state, '10 am', data()));
+    expect(confirm.state.awaiting).toBe('confirm_booking');
+    const booked = await advance(confirm.state, 'yes', data());
     expect(booked.kind).toBe('book');
   });
 
-  it('books in one message when everything is there', async () => {
-    const r = await startWizard(data(), 'Book appointment with Dr. Ana Rao tomorrow at 5 pm, my name is Riya Shah, age 29');
-    expect(r.kind).toBe('book');
-    if (r.kind === 'book') expect(r.state).toMatchObject({ name: 'Riya Shah', age: '29', doctorId: 'doc-ana', date: '2026-11-20', time: '17:00' });
+  it('one message with everything goes straight to the read-back; "yes" books it', async () => {
+    const r = reply(await startWizard(data(), 'Book appointment with Dr. Ana Rao tomorrow at 5 pm, my name is Riya Shah, age 29'));
+    expect(r.state).toMatchObject({ name: 'Riya Shah', age: '29', doctorId: 'doc-ana', date: '2026-11-20', time: '17:00', awaiting: 'confirm_booking' });
+    expect(r.text).toContain('📅 tomorrow (Fri, 20 Nov) · 5:00 PM');
+    const booked = await advance(r.state, 'haan book kar do', data());
+    expect(booked.kind).toBe('book');
+    if (booked.kind === 'book') expect(booked.state).toMatchObject({ name: 'Riya Shah', time: '17:00' });
   });
 
   it('narrows "Dr. Patil" to the right doctor inside the department', async () => {
@@ -191,7 +199,7 @@ describe('Hinglish', () => {
     expect(r.text).toContain('Patient ka *naam* aur *umar*');
   });
   it('understands "shaam 5 baje"', async () => {
-    const { last } = await chat('appointment chahiye', ['Riya 30', '1', 'kal', 'shaam 5 baje']);
+    const { last } = await chat('appointment chahiye', ['Riya 30', '1', 'kal', 'shaam 5 baje', 'haan ji']);
     expect(last.kind).toBe('book');
   });
 });
@@ -199,15 +207,15 @@ describe('Hinglish', () => {
 describe('Marathi and several details in one reply', () => {
   it('books directly when the date reply also carries the time ("1 december sakali 11 vajta")', async () => {
     const d = data({}, { '2026-12-01': ['09:00', '10:30', '11:00', '11:30'] });
-    const { last } = await chat('book appointment', ['Riya 30', '1', '1 december sakali 11 vajta'], d);
+    const { last } = await chat('book appointment', ['Riya 30', '1', '1 december sakali 11 vajta', 'ho'], d);
     expect(last.kind).toBe('book');
     if (last.kind === 'book') expect(last.state).toMatchObject({ date: '2026-12-01', time: '11:00' });
   });
 
   it('understands Devanagari time words and "vajta" without a period word', async () => {
     const d = data({}, { '2026-11-20': ['11:00', '15:00'] });
-    expect((await chat('book appointment', ['Riya 30', '1', 'tomorrow दुपारी 3 वाजता'], d)).last.kind).toBe('book');
-    expect((await chat('book appointment', ['Riya 30', '1', 'tomorrow 11 vajta'], d)).last.kind).toBe('book');
+    expect((await chat('book appointment', ['Riya 30', '1', 'tomorrow दुपारी 3 वाजता', 'होय'], d)).last.kind).toBe('book');
+    expect((await chat('book appointment', ['Riya 30', '1', 'tomorrow 11 vajta', 'chalel'], d)).last.kind).toBe('book');
   });
 
   it('shows the slot list only when the asked time is not free', async () => {
@@ -224,7 +232,7 @@ describe('Marathi and several details in one reply', () => {
         return message.includes('पुढच्या') ? { date: '2026-11-23', time: '10:30' } : null;
       },
     });
-    const { last } = await chat('book appointment', ['Riya 30', '1', 'पुढच्या सोमवारी सकाळी साडेदहा'], d);
+    const { last } = await chat('book appointment', ['Riya 30', '1', 'पुढच्या सोमवारी सकाळी साडेदहा', 'हो'], d);
     expect(seen).toContain('पुढच्या सोमवारी सकाळी साडेदहा');
     expect(last.kind).toBe('book');
     if (last.kind === 'book') expect(last.state).toMatchObject({ date: '2026-11-23', time: '10:30' });
@@ -363,14 +371,17 @@ describe('cancel / reschedule on WhatsApp', () => {
     expect(r.text).toContain("let's move your appointment with *Dr. Ana Rao*");
     expect(r.state.awaiting).toBe('date');
     const t = reply(await advance(r.state, '23 nov', withAppts()));
-    const done = await advance(t.state, '5 pm', withAppts());
+    const readBack = reply(await advance(t.state, '5 pm', withAppts()));
+    expect(readBack.text).toContain('Move your appointment *Dr. Ana Rao* on *tomorrow (Fri, 20 Nov) at 10:00 AM* to:');
+    const done = await advance(readBack.state, 'yes', withAppts());
     expect(done.kind).toBe('book');
     if (done.kind === 'book') expect(done.state).toMatchObject({ mode: 'reschedule', targetId: 'appt-1', doctorId: 'doc-ana', date: '2026-11-23', time: '17:00' });
   });
 
   it('reschedules in one message', async () => {
-    const r = await startManage(withAppts(), 'reschedule', 'please reschedule my appointment to monday 5:30 pm');
-    expect(r.kind).toBe('book');
+    const r = reply(await startManage(withAppts(), 'reschedule', 'please reschedule my appointment to monday 5:30 pm'));
+    expect(r.state).toMatchObject({ awaiting: 'confirm_booking', date: '2026-11-23', time: '17:30' });
+    expect((await advance(r.state, 'ok', withAppts())).kind).toBe('book');
   });
 
   it('says so when there is nothing to change', async () => {
@@ -420,7 +431,7 @@ describe('understands what the patient means, not just what they type', () => {
     // …and the booking carries on from there.
     const slots = reply(await advance(r.state, 'Thursday', d));
     expect(slots.state).toMatchObject({ date: '2026-11-26', awaiting: 'time' });
-    const booked = await advance(slots.state, '10am', d);
+    const booked = await advance(reply(await advance(slots.state, '10am', d)).state, 'yes', d);
     expect(booked.kind).toBe('book');
     if (booked.kind === 'book') expect(booked.state).toMatchObject({ name: 'Riya', age: '30', date: '2026-11-26', time: '10:00' });
   });
@@ -531,5 +542,59 @@ describe('doctor availability comes only from the booking system', () => {
     expect(r.text).not.toMatch(/not available|isn't available|doesn't consult/);
     expect(r.state).toMatchObject({ name: 'Riya', doctorId: 'doc-swap', awaiting: 'date' });
     expect(r.state.date).toBeUndefined();
+  });
+});
+
+describe('"is the doctor there today / tomorrow?" is answered by the booking, not as a side question', () => {
+  // Today (Thu 19 Nov) Dr. Swapnil does not consult; tomorrow he does.
+  const d = () => data({}, { '2026-11-19': [], '2026-11-20': ['09:00', '09:30', '16:00'] });
+
+  it('"dr swapnil udya aet ka" → yes first, then the free times — no side answer', async () => {
+    const { last } = await chat('book appointment', ['Rakesh 30', 'dr swapnil udya aet ka'], d());
+    const r = reply(last);
+    expect(r.text.startsWith('Yes! Dr. Swapnil Patil is available tomorrow (Fri, 20 Nov) 😊 These times are free:')).toBe(true);
+    expect(r.text).toContain('9:00 AM');
+    expect(r.aside).toBeUndefined();
+    expect(r.state).toMatchObject({ doctorId: 'doc-swap', date: '2026-11-20', awaiting: 'time' });
+  });
+
+  it('"aaj ahet ka ?" → a plain no with the reason, never a "yes" about the clinic first', async () => {
+    const dd = d();
+    const { last } = await chat('book appointment', ['Rakesh 30', 'dr swapnil udya aet ka'], dd);
+    const r = reply(await advance(reply(last).state, 'aaj ahet ka ?', dd));
+    expect(r.aside).toBeUndefined();
+    expect(r.text).toContain("Sorry, Dr. Swapnil Patil doesn't consult today (Thu, 19 Nov).");
+    expect(r.text).not.toMatch(/^Yes/);
+  });
+
+  it('the AI reader marking it a question does not bring the side answer back', async () => {
+    const dd = { ...d(), extract: async (m: string) => (m.startsWith('aaj') ? { date: '2026-11-19', question: 'aaj ahet ka ?', isQuestion: true } : null) };
+    const { last } = await chat('book appointment', ['Rakesh 30', '1'], dd);
+    const r = reply(await advance(reply(last).state, 'aaj ahet ka ?', dd));
+    expect(r.aside).toBeUndefined();
+  });
+
+  it('a different question about that day is still answered separately', async () => {
+    const { last } = await chat('book appointment', ['Rakesh 30', '1', 'kal fees kitni hai?'], d());
+    expect(reply(last).aside).toBe('kal fees kitni hai?');
+  });
+});
+
+describe('Marathi and Hindi day words', () => {
+  it('parses udya, parva, aaj and weekday names in Roman and Devanagari', () => {
+    expect(parseDate('udya', TODAY)).toBe('2026-11-20');
+    expect(parseDate('उद्या', TODAY)).toBe('2026-11-20');
+    expect(parseDate('parva', TODAY)).toBe('2026-11-21');
+    expect(parseDate('आज', TODAY)).toBe(TODAY);
+    expect(parseDate('somvar', TODAY)).toBe('2026-11-23');
+    expect(parseDate('सोमवारी', TODAY)).toBe('2026-11-23');
+    expect(parseDate('shanivar la', TODAY)).toBe('2026-11-21');
+    expect(parseDate('pudhchya guruvar', TODAY)).toBe('2026-11-26');
+  });
+  it('finds them inside a sentence', () => {
+    const ctx = { today: TODAY, departments: DEPTS, doctors: DOCS };
+    expect(extractRules('dr swapnil udya aet ka', ctx).date).toBe('2026-11-20');
+    expect(extractRules('mala somvari appointment pahije', ctx).date).toBe('2026-11-23');
+    expect(extractRules('somvar te budhvar jamnar nahi', ctx).unavailable).toEqual(['2026-11-23', '2026-11-24', '2026-11-25']);
   });
 });
