@@ -6,6 +6,7 @@ import { Loader2, Mic, MicOff, RotateCcw, Square } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
 import { api } from '@/lib/campaigns/api';
+import { encodeWav, MAX_RECORDING_SECONDS, normalizePeak, ROOM_AUDIO_CONSTRAINTS, SPEECH_SAMPLE_RATE } from '@/lib/healthcare/audio';
 import { AiModalShell } from './ai-modal-shell';
 
 export interface Suggestion {
@@ -20,36 +21,33 @@ export interface Suggestion {
   examination?: string;
 }
 
-/** Downmixes + resamples a recording to 16 kHz mono 16-bit WAV (Gemini-friendly, small). */
+/**
+ * Prepares a room recording for transcription: downmix to 16 kHz mono, cut
+ * low rumble (fans, AC, desk knocks), compress so the patient's quieter,
+ * more distant voice is brought up toward the doctor's, then normalize the
+ * level. Output is 16-bit WAV (Gemini-friendly, small).
+ */
 async function toWav(blob: Blob): Promise<Blob> {
   const ctx = new AudioContext();
   try {
     const decoded = await ctx.decodeAudioData(await blob.arrayBuffer());
-    const rate = 16000;
+    const rate = SPEECH_SAMPLE_RATE;
     const offline = new OfflineAudioContext(1, Math.ceil(decoded.duration * rate), rate);
     const src = offline.createBufferSource();
     src.buffer = decoded;
-    src.connect(offline.destination);
+    const highpass = offline.createBiquadFilter();
+    highpass.type = 'highpass';
+    highpass.frequency.value = 80;
+    const comp = offline.createDynamicsCompressor();
+    comp.threshold.value = -36;
+    comp.knee.value = 12;
+    comp.ratio.value = 4;
+    comp.attack.value = 0.005;
+    comp.release.value = 0.25;
+    src.connect(highpass).connect(comp).connect(offline.destination);
     src.start();
-    const pcm = (await offline.startRendering()).getChannelData(0);
-    const buf = new ArrayBuffer(44 + pcm.length * 2);
-    const v = new DataView(buf);
-    const w = (o: number, s: string) => [...s].forEach((c, i) => v.setUint8(o + i, c.charCodeAt(0)));
-    w(0, 'RIFF');
-    v.setUint32(4, 36 + pcm.length * 2, true);
-    w(8, 'WAVE');
-    w(12, 'fmt ');
-    v.setUint32(16, 16, true);
-    v.setUint16(20, 1, true);
-    v.setUint16(22, 1, true);
-    v.setUint32(24, rate, true);
-    v.setUint32(28, rate * 2, true);
-    v.setUint16(32, 2, true);
-    v.setUint16(34, 16, true);
-    w(36, 'data');
-    v.setUint32(40, pcm.length * 2, true);
-    for (let i = 0; i < pcm.length; i++) v.setInt16(44 + i * 2, Math.max(-1, Math.min(1, pcm[i])) * 0x7fff, true);
-    return new Blob([buf], { type: 'audio/wav' });
+    const pcm = normalizePeak((await offline.startRendering()).getChannelData(0));
+    return new Blob([encodeWav(pcm, rate)], { type: 'audio/wav' });
   } finally {
     void ctx.close();
   }
@@ -239,6 +237,7 @@ export function VoiceRxModal({ consultationId, onClose, onSuggestion }: { consul
   const timer = useRef<ReturnType<typeof setInterval> | null>(null);
   const raf = useRef<number | null>(null);
   const secondsRef = useRef(0);
+  const finishRef = useRef<() => Promise<void>>(async () => undefined);
 
   const stopMeters = useCallback(() => {
     if (timer.current) clearInterval(timer.current);
@@ -266,11 +265,13 @@ export function VoiceRxModal({ consultationId, onClose, onSuggestion }: { consul
     setError(null);
     setHeard('');
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+      // Room settings: noise suppression would treat the patient's farther voice as noise.
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: ROOM_AUDIO_CONSTRAINTS });
       mic.markGranted();
       streamRef.current = stream;
       chunks.current = [];
-      const rec = new MediaRecorder(stream);
+      const mimeType = ['audio/webm;codecs=opus', 'audio/ogg;codecs=opus', 'audio/mp4'].find((t) => MediaRecorder.isTypeSupported?.(t));
+      const rec = new MediaRecorder(stream, { ...(mimeType ? { mimeType } : {}), audioBitsPerSecond: 128_000 });
       rec.ondataavailable = (e) => e.data.size && chunks.current.push(e.data);
       rec.start(1000);
       recRef.current = rec;
@@ -280,6 +281,11 @@ export function VoiceRxModal({ consultationId, onClose, onSuggestion }: { consul
       timer.current = setInterval(() => {
         secondsRef.current += 1;
         setSeconds(secondsRef.current);
+        // The server takes up to MAX_RECORDING_SECONDS; stop there instead of failing after.
+        if (secondsRef.current >= MAX_RECORDING_SECONDS) {
+          toast.info('Recording reached 15 minutes and was stopped. Filling the prescription now.');
+          void finishRef.current();
+        }
       }, 1000);
       const ac = new AudioContext();
       ctxRef.current = ac;
@@ -302,7 +308,7 @@ export function VoiceRxModal({ consultationId, onClose, onSuggestion }: { consul
 
   const finish = async () => {
     const rec = recRef.current;
-    if (!rec) return;
+    if (!rec || rec.state === 'inactive') return;
     const done = new Promise<void>((r) => (rec.onstop = () => r()));
     rec.stop();
     await done;
@@ -334,6 +340,11 @@ export function VoiceRxModal({ consultationId, onClose, onSuggestion }: { consul
     }
   };
 
+  // The recording timer calls the latest `finish` (it closes over state).
+  useEffect(() => {
+    finishRef.current = finish;
+  });
+
   const cancel = () => {
     if (recRef.current && recRef.current.state !== 'inactive') {
       recRef.current.onstop = null;
@@ -349,7 +360,7 @@ export function VoiceRxModal({ consultationId, onClose, onSuggestion }: { consul
   const blocked = mic.state === 'policy' || mic.state === 'insecure' || mic.state === 'unsupported';
 
   return (
-    <AiModalShell title="AI Voice Prescription" subtitle="Speak in any language: English, Hindi, Marathi or a mix. AI listens, then fills the prescription for your review." icon={<Mic className="size-4" />} busy={busy} onClose={cancel}>
+    <AiModalShell title="AI Voice Prescription" subtitle="Record the consultation or dictate, in English, Hindi, Marathi or a mix. AI hears both you and the patient, then fills the prescription for your review." icon={<Mic className="size-4" />} busy={busy} onClose={cancel}>
       <MicBanner state={mic.state} onAllow={() => void mic.request()} onRetry={() => void mic.retry()} />
 
       <div className="flex flex-col items-center gap-3 py-4">
@@ -358,7 +369,7 @@ export function VoiceRxModal({ consultationId, onClose, onSuggestion }: { consul
             <button type="button" onClick={start} disabled={blocked} aria-label="Start recording" className="grid size-16 place-items-center rounded-full bg-primary text-primary-foreground shadow-lg transition-transform duration-300 hover:scale-105 disabled:opacity-50">
               <Mic className="size-7" />
             </button>
-            <p className="text-xs text-muted-foreground">Tap the mic and dictate the consultation and medicines.</p>
+            <p className="max-w-xs text-center text-xs text-muted-foreground">Tap the mic and talk with the patient, then say the diagnosis and medicines. Keep the device between you and the patient.</p>
           </>
         )}
 

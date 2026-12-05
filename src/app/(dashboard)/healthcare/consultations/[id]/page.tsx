@@ -243,7 +243,8 @@ export default function ConsultationWorkspacePage() {
     }
     const followUpDate = ws.followUpDate || (s.followUpInDays ? plusDays(s.followUpInDays) : null);
     const planBase = draft && ws.treatmentPlan.trim() === prev.plan.trim() ? '' : ws.treatmentPlan;
-    const treatmentPlan = [planBase, s.treatmentPlan].filter(Boolean).join('\n');
+    // Capped to the autosave limit so appending a draft never makes the save fail.
+    const treatmentPlan = [planBase, s.treatmentPlan].filter(Boolean).join('\n').slice(0, 5000);
     const examination = !ws.examination || (draft && ws.examination === prev.examination) ? s.examination || ws.examination || '' : ws.examination;
     if (draft) lastDraft.current = { investigations: s.investigations, plan: s.treatmentPlan, examination: s.examination || '', advice: s.advice as Partial<Advice> };
     // Medical history comes from the patient's own record. Blank fields only; nothing is invented.
@@ -252,7 +253,7 @@ export default function ConsultationWorkspacePage() {
       past: ws.patient.conditions,
       allergies: ws.patient.allergies,
       medications: ws.patient.medications,
-      previousDiagnoses: ws.previous.flatMap((h) => h.diagnoses).join(', ') || null,
+      previousDiagnoses: ws.previous.flatMap((h) => h.diagnoses).join(', ').slice(0, 2000) || null,
     };
     for (const [k, v] of Object.entries(fromRecord)) if (v && !history[k]) history[k] = v;
     setWs({ ...ws, chiefComplaint: cc, vitals, history, examination, diagnoses: dx, investigations: inv, followUpDate, treatmentPlan, prescription: { ...ws.prescription, medicines: meds, advice } });

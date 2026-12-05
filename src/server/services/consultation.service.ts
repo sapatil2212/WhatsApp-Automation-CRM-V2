@@ -17,7 +17,8 @@ import { z } from 'zod';
 
 import type { Prisma } from '@prisma/client';
 
-import { callLLM, parseJSONFromLLM } from '@/lib/ai/llm';
+import { callLLM, deleteGeminiFile, GEMINI_INLINE_MAX_BYTES, parseJSONFromLLM, uploadGeminiFile } from '@/lib/ai/llm';
+import { MAX_AUDIO_BASE64_CHARS, MAX_RECORDING_SECONDS } from '@/lib/healthcare/audio';
 import {
   autoQuantity,
   bmi,
@@ -54,44 +55,68 @@ export function assertCanSign(ctx: Pick<AuthContext, 'role'>) {
 
 // ── schemas ──────────────────────────────────────────────────────────
 
+/**
+ * Field limits of the consultation form. The autosave schema enforces them,
+ * and AI suggestions are fitted to them before they reach the form, so a
+ * draft the doctor accepts can always be saved.
+ */
+export const FORM_LIMITS = {
+  medicine: { name: 160, genericName: 160, brandName: 160, strength: 60, dosage: 60, route: 40, frequency: 80, timing: 60, duration: 60, quantity: 60, instructions: 500 },
+  medicineFlag: 300,
+  medicineFlags: 20,
+  medicines: 40,
+  diagnosis: { text: 300, code: 20 },
+  diagnoses: 20,
+  investigation: 200,
+  investigations: 30,
+  chiefComplaint: { complaint: 500, symptoms: 1000, duration: 120, severity: 60, notes: 2000 },
+  vitals: { bp: 20, pulse: 10, temperature: 20, spo2: 10, respiratoryRate: 10, heightCm: 10, weightKg: 10, bmi: 10 },
+  history: { past: 3000, surgical: 2000, family: 2000, allergies: 1000, medications: 2000, previousDiagnoses: 2000 },
+  examination: 5000,
+  treatmentPlan: 5000,
+  advice: { diet: 1000, lifestyle: 1000, precautions: 1000, followUp: 500, investigations: 1000, general: 2000 },
+} as const;
+const L = FORM_LIMITS;
+
 const medicineSchema = z.object({
   id: z.string().max(40),
-  name: z.string().trim().max(160).default(''),
-  genericName: z.string().trim().max(160).optional(),
-  brandName: z.string().trim().max(160).optional(),
-  strength: z.string().trim().max(60).optional(),
-  dosage: z.string().trim().max(60).optional(),
-  route: z.string().trim().max(40).optional(),
-  frequency: z.string().trim().max(80).optional(),
-  timing: z.string().trim().max(60).optional(),
-  duration: z.string().trim().max(60).optional(),
-  quantity: z.string().trim().max(60).optional(),
-  instructions: z.string().trim().max(500).optional(),
+  name: z.string().trim().max(L.medicine.name).default(''),
+  genericName: z.string().trim().max(L.medicine.genericName).optional(),
+  brandName: z.string().trim().max(L.medicine.brandName).optional(),
+  strength: z.string().trim().max(L.medicine.strength).optional(),
+  dosage: z.string().trim().max(L.medicine.dosage).optional(),
+  route: z.string().trim().max(L.medicine.route).optional(),
+  frequency: z.string().trim().max(L.medicine.frequency).optional(),
+  timing: z.string().trim().max(L.medicine.timing).optional(),
+  duration: z.string().trim().max(L.medicine.duration).optional(),
+  quantity: z.string().trim().max(L.medicine.quantity).optional(),
+  instructions: z.string().trim().max(L.medicine.instructions).optional(),
   source: z.enum(['ai', 'manual', 'catalog', 'template']).default('manual'),
   verified: z.boolean().default(false),
-  flags: z.array(z.string().max(300)).max(20).default([]),
+  flags: z.array(z.string().max(L.medicineFlag)).max(L.medicineFlags).default([]),
 });
 const diagnosisSchema = z.object({
   id: z.string().max(40),
-  text: z.string().trim().max(300),
-  code: z.string().trim().max(20).optional(),
+  text: z.string().trim().max(L.diagnosis.text),
+  code: z.string().trim().max(L.diagnosis.code).optional(),
   source: z.enum(['ai', 'manual', 'catalog', 'template']).default('manual'),
   verified: z.boolean().default(false),
 });
 const text = (n: number) => z.string().trim().max(n).optional();
+const texts = <K extends string>(limits: Record<K, number>) => z.object(Object.fromEntries(Object.entries(limits).map(([k, n]) => [k, text(n as number)])) as Record<K, ReturnType<typeof text>>);
 
 export const autosaveSchema = z.object({
   revision: z.number().int().min(0),
-  chiefComplaint: z.object({ complaint: text(500), symptoms: text(1000), duration: text(120), severity: text(60), notes: text(2000) }).partial().optional(),
-  vitals: z.object({ bp: text(20), pulse: text(10), temperature: text(20), spo2: text(10), respiratoryRate: text(10), heightCm: text(10), weightKg: text(10), bmi: text(10) }).partial().optional(),
-  history: z.object({ past: text(3000), surgical: text(2000), family: text(2000), allergies: text(1000), medications: text(2000), previousDiagnoses: text(2000) }).partial().optional(),
-  examination: text(5000),
-  diagnoses: z.array(diagnosisSchema).max(20).optional(),
-  investigations: z.array(z.string().trim().max(200)).max(30).optional(),
-  treatmentPlan: text(5000),
+  chiefComplaint: texts(L.chiefComplaint).partial().optional(),
+  vitals: texts(L.vitals).partial().optional(),
+  history: texts(L.history).partial().optional(),
+  examination: text(L.examination),
+  diagnoses: z.array(diagnosisSchema).max(L.diagnoses).optional(),
+  investigations: z.array(z.string().trim().max(L.investigation)).max(L.investigations).optional(),
+  treatmentPlan: text(L.treatmentPlan),
   followUpDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
-  medicines: z.array(medicineSchema).max(40).optional(),
-  advice: z.object({ diet: text(1000), lifestyle: text(1000), precautions: text(1000), followUp: text(500), investigations: text(1000), general: text(2000) }).partial().optional(),
+  medicines: z.array(medicineSchema).max(L.medicines).optional(),
+  advice: texts(L.advice).partial().optional(),
 });
 export type AutosaveBody = z.infer<typeof autosaveSchema>;
 
@@ -456,21 +481,45 @@ export async function autosaveConsultation(db: TenantDb, ctx: AuthContext, consu
 
 // ── AI dictation ─────────────────────────────────────────────────────
 
-/** Verbatim speech-to-text of a dictation clip (Gemini audio input). */
-export async function transcribeAudio(input: { audioBase64: string; mimeType: string }): Promise<{ text: string; model: string }> {
-  if (input.audioBase64.length > 14_000_000) throw new ValidationError('Recording is too long. Please dictate in shorter parts (up to ~8 minutes).');
-  const res = await callLLM(
-    `Transcribe this doctor's clinical dictation VERBATIM.
+/**
+ * Prompt for transcribing a consultation recording (exported for tests).
+ * The recording is usually a conversation, not a dictation: the patient (or
+ * a relative) sits further from the microphone and is quieter, so the model
+ * is told to keep every speaker and to label who is talking.
+ */
+export function buildTranscriptionPrompt(): string {
+  return `Transcribe this recording from a doctor's consultation room VERBATIM.
+It may be the doctor dictating alone, or a conversation between the doctor and the patient (sometimes a relative or attendant too).
 Rules:
-- Write exactly what is said, in the language spoken. The doctor may speak Hindi, Marathi, English or a mix; write non-English speech in its own script and drug names in Roman letters.
-- Do not summarise, correct, translate drug names, or add anything.
-- Keep medicine names, numbers, units and frequencies exactly as spoken.
-- If a word is unclear, write it as [unclear: best guess].
-- Output plain text only.`,
-    { attachments: [{ mimeType: input.mimeType.split(';')[0], data: input.audioBase64 }], maxTokens: 2500, temperature: 0, geminiOnly: true },
-  );
+- Transcribe EVERY speaker. The patient is often farther from the microphone and quieter: still write down everything they say. Never skip a speaker or treat them as background noise.
+- Start each turn on a new line with the speaker label "Doctor:", "Patient:" or "Attendant:" (a relative or companion speaking for the patient). Decide who is speaking from the voice and from what is said: the doctor asks questions, examines, diagnoses and prescribes; the patient describes their own symptoms and history. If only one person speaks, label every line "Doctor:". If you cannot tell, use "Speaker:".
+- Write exactly what is said, in the language spoken. People may speak Hindi, Marathi, English or a mix; write non-English speech in its own script and drug names in Roman letters.
+- Do not summarise, correct, translate drug names, or add anything. Keep medicine names, numbers, units and frequencies exactly as spoken.
+- If a word is unclear, write it as [unclear: best guess]. If a stretch cannot be heard at all, write [inaudible].
+- Output plain text only.`;
+}
+
+/** Speech-to-text of a consultation recording, with speaker labels (Gemini audio input). */
+export async function transcribeAudio(input: { audioBase64: string; mimeType: string }): Promise<{ text: string; model: string }> {
+  if (input.audioBase64.length > MAX_AUDIO_BASE64_CHARS) throw new ValidationError(`Recording is too long. Please record in parts of up to ${MAX_RECORDING_SECONDS / 60} minutes.`);
+  const mimeType = input.mimeType.split(';')[0];
+  // Room for a long two-person conversation (Indic scripts take more tokens); a short budget cut off the end, where the prescription usually is.
+  const opts = { maxTokens: 12_000, temperature: 0, geminiOnly: true, taskCriticality: 'critical' as const, timeoutMs: 120_000, deadlineMs: 240_000 };
+  const bytes = Math.floor((input.audioBase64.length * 3) / 4);
+  let res;
+  if (bytes <= GEMINI_INLINE_MAX_BYTES) {
+    res = await callLLM(buildTranscriptionPrompt(), { ...opts, attachments: [{ mimeType, data: input.audioBase64 }] });
+  } else {
+    // Long recordings exceed Gemini's inline limit: send them through the File API, deleted afterwards.
+    const uploaded = await uploadGeminiFile(Buffer.from(input.audioBase64, 'base64'), mimeType, 'consultation-recording');
+    try {
+      res = await callLLM(buildTranscriptionPrompt(), { ...opts, attachments: [{ mimeType, fileUri: uploaded.uri }] });
+    } finally {
+      void deleteGeminiFile(uploaded.name);
+    }
+  }
   if (!res.success || !res.text.trim()) throw new ValidationError('Could not transcribe the recording. Please try again or type the dictation.');
-  return { text: res.text.trim(), model: 'gemini' };
+  return { text: res.text.trim(), model: res.model ?? 'gemini' };
 }
 
 const extractionSchema = z.object({
@@ -504,15 +553,39 @@ const extractionSchema = z.object({
 
 const str = (v: unknown) => (typeof v === 'string' ? v.trim() : typeof v === 'number' ? String(v) : '');
 
+const SHORTENED_FLAG = 'AI text was too long for the form and was shortened — check this line.';
+
+/** Shortens text to `max` characters at a word boundary, ending with "…". */
+export function fitText(value: string, max: number): string {
+  const s = value.trim();
+  if (s.length <= max) return s;
+  const cut = s.slice(0, max - 1);
+  const space = cut.lastIndexOf(' ');
+  return `${(space > max * 0.6 ? cut.slice(0, space) : cut).trimEnd()}…`;
+}
+
+/** Fits each known key of a text map to its limit; drops empty values and unknown keys. */
+function fitTexts(values: Record<string, unknown>, limits: Record<string, number>): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [k, max] of Object.entries(limits)) {
+    const v = str(values[k]);
+    if (v) out[k] = fitText(v, max);
+  }
+  return out;
+}
+
 
 /** Prompt for structuring a dictation (exported for tests). */
 export function buildExtractionPrompt(transcript: string): string {
-  return `You structure a doctor's dictated clinical note into JSON for a prescription form.
+  return `You structure a consultation transcript into JSON for a prescription form.
+The transcript is either the doctor dictating, or a conversation with lines labelled "Doctor:", "Patient:", "Attendant:" or "Speaker:".
 STRICT RULES:
-- Use ONLY what the doctor said. Never add, infer, suggest or "complete" a medicine, dose, strength, frequency, duration, route or diagnosis that was not stated.
+- chiefComplaint (complaint, symptoms, duration, severity): take these from what the PATIENT or attendant says about their problem, as well as from the doctor. Summarise the patient's own words in English; do not add symptoms nobody mentioned.
+- Medicines, doses, diagnoses, investigations, advice, follow-up, treatment plan and examination findings come ONLY from the DOCTOR. A medicine the patient says they already take or took is NOT a new prescription: leave it out of "medicines".
+- Never add, infer, suggest or "complete" a medicine, dose, strength, frequency, duration, route or diagnosis that the doctor did not state.
 - Keep medicine names exactly as spoken. Do NOT correct spellings or swap brands/generics. If a name or value sounds unclear, keep it and set "unclear": true.
 - Leave a field empty when it was not stated. Do not compute quantities unless the doctor said them.
-- The dictation may be in any language (Hindi, Marathi, Hinglish, etc.). Write every field value in English, but keep drug names as spoken, in Roman letters.
+- The speech may be in any language (Hindi, Marathi, Hinglish, etc.). Write every field value in English, but keep drug names as spoken, in Roman letters.
 - Frequency in plain words as said (e.g. "Twice daily", "1-0-1", "SOS"). Timing like "After food" only if said.
 Return JSON:
 {"chiefComplaint":{"complaint":"","symptoms":"","duration":"","severity":""},
@@ -524,9 +597,20 @@ Return JSON:
  "followUpInDays":null,
  "treatmentPlan":"",
  "examination":""}
-(examination: only findings the doctor actually dictated.)
-Dictation:
-"""${transcript.slice(0, 8000)}"""`;
+(examination: only findings the doctor actually stated. vitals: only values measured and stated in the consultation.)
+Transcript:
+"""${clipTranscript(transcript)}"""`;
+}
+
+/**
+ * Keeps a long transcript within the prompt budget without losing its end:
+ * in a conversation the complaint comes first and the prescription last, so
+ * a long one keeps its start and its end and drops the middle.
+ */
+export function clipTranscript(transcript: string, max = 40_000): string {
+  if (transcript.length <= max) return transcript;
+  const head = Math.floor(max / 4);
+  return `${transcript.slice(0, head)}\n[… middle of the conversation omitted …]\n${transcript.slice(transcript.length - (max - head))}`;
 }
 
 /**
@@ -562,39 +646,63 @@ export function parseExtraction(raw: string, transcript: string, opts?: { draft?
           return { ...l, source: 'ai' as const, verified: false, flags: [...new Set(flags)] };
         })
       : flagAgainstTranscript(lines, t);
+  // Every value is fitted to the form's limits (FORM_LIMITS), so the draft the
+  // doctor accepts always passes autosave. A shortened medicine line says so.
   const medicines = flagFn(
     (out.medicines ?? [])
       .filter((m) => m.name || m.strength || m.frequency)
-      .map((m) => ({
-        id: newId(),
-        name: m.name.trim(),
-        genericName: m.genericName?.trim() || undefined,
-        brandName: m.brandName?.trim() || undefined,
-        strength: m.strength?.trim() || undefined,
-        dosage: m.dosage?.trim() || undefined,
-        route: m.route?.trim() || undefined,
-        frequency: m.frequency?.trim() || undefined,
-        timing: m.timing?.trim() || undefined,
-        duration: m.duration?.trim() || undefined,
-        quantity: m.quantity?.trim() || undefined,
-        instructions: m.instructions?.trim() || undefined,
-        source: 'ai' as const,
-        verified: false,
-        flags: m.unclear ? ['Unclear in the recording — verify.'] : [],
-      })),
+      .slice(0, L.medicines)
+      .map((m) => {
+        let shortened = false;
+        const fit = (v: string | undefined, max: number) => {
+          const s = v?.trim();
+          if (!s) return undefined;
+          if (s.length > max) shortened = true;
+          return fitText(s, max);
+        };
+        const M = L.medicine;
+        const line = {
+          id: newId(),
+          name: fit(m.name, M.name) ?? '',
+          genericName: fit(m.genericName, M.genericName),
+          brandName: fit(m.brandName, M.brandName),
+          strength: fit(m.strength, M.strength),
+          dosage: fit(m.dosage, M.dosage),
+          route: fit(m.route, M.route),
+          frequency: fit(m.frequency, M.frequency),
+          timing: fit(m.timing, M.timing),
+          duration: fit(m.duration, M.duration),
+          quantity: fit(m.quantity, M.quantity),
+          instructions: fit(m.instructions, M.instructions),
+          source: 'ai' as const,
+          verified: false,
+          flags: [] as string[],
+        };
+        if (m.unclear) line.flags.push('Unclear in the recording — verify.');
+        if (shortened) line.flags.push(SHORTENED_FLAG);
+        return line;
+      }),
     transcript,
-  ).map(tidyLine);
-  const vitals = Object.fromEntries(Object.entries(out.vitals ?? {}).map(([k, v]) => [k, str(v)]).filter(([, v]) => v));
+  )
+    .map(tidyLine)
+    .map((l) => ({ ...l, flags: l.flags.map((f) => fitText(f, L.medicineFlag)).slice(0, L.medicineFlags) }));
   const suggestion = {
-    chiefComplaint: Object.fromEntries(Object.entries(out.chiefComplaint ?? {}).filter(([, v]) => v)),
-    vitals,
-    diagnoses: (out.diagnoses ?? []).filter((d) => d.text?.trim()).map((d) => ({ id: newId('d'), text: d.text.trim(), code: d.code?.trim() || undefined, source: 'ai' as const, verified: false })),
+    chiefComplaint: fitTexts(out.chiefComplaint ?? {}, L.chiefComplaint),
+    vitals: fitTexts(out.vitals ?? {}, L.vitals),
+    diagnoses: (out.diagnoses ?? [])
+      .filter((d) => d.text?.trim())
+      .slice(0, L.diagnoses)
+      .map((d) => {
+        const code = d.code?.trim();
+        // A "code" longer than any ICD-10 code is not one: drop it rather than cut it.
+        return { id: newId('d'), text: fitText(d.text, L.diagnosis.text), code: code && code.length <= L.diagnosis.code ? code : undefined, source: 'ai' as const, verified: false };
+      }),
     medicines,
-    investigations: (out.investigations ?? []).map((s) => s.trim()).filter(Boolean),
-    advice: Object.fromEntries(Object.entries(out.advice ?? {}).filter(([, v]) => v)),
+    investigations: (out.investigations ?? []).map((s) => s.trim()).filter(Boolean).slice(0, L.investigations).map((s) => fitText(s, L.investigation)),
+    advice: fitTexts(out.advice ?? {}, L.advice),
     followUpInDays: out.followUpInDays ?? null,
-    treatmentPlan: out.treatmentPlan?.trim() || '',
-    examination: out.examination?.trim() || '',
+    treatmentPlan: fitText(out.treatmentPlan ?? '', L.treatmentPlan),
+    examination: fitText(out.examination ?? '', L.examination),
   };
   return suggestion;
 }
