@@ -19,6 +19,16 @@ const PLACEHOLDER = /(^|\.)example\.(com|org|net)$|your-?domain|^localhost$/i;
 const store = globalThis as unknown as { __publicOrigin?: string };
 
 /** Configured site URL, ignoring empty values and obvious placeholders. */
+/**
+ * The configured live site (NEXT_PUBLIC_SITE_URL / NEXT_PUBLIC_APP_URL), also
+ * in development. For links that must point at production even when the
+ * action is taken from a local dev server, e.g. a WhatsApp template's button
+ * link sent to Meta for review.
+ */
+export function configuredSiteUrl(): string {
+  return envOrigin();
+}
+
 function envOrigin(): string {
   const raw = (process.env.NEXT_PUBLIC_SITE_URL || process.env.NEXT_PUBLIC_APP_URL || '').trim().replace(/\/+$/, '');
   if (!raw) return '';

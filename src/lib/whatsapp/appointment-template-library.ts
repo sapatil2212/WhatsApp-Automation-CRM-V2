@@ -30,14 +30,14 @@ export function libraryVersionFor(event: string): number {
   return EVENT_VERSION[event as TemplateEvent] ?? 1;
 }
 
-export const TEMPLATE_EVENTS = ['confirmation', 'token_confirmation', 'reminder', 'doctor_ready', 'reinstated', 'cancelled', 'rescheduled', 'no_show', 'completed', 'prescription', 'member_welcome'] as const;
+export const TEMPLATE_EVENTS = ['confirmation', 'token_confirmation', 'reminder', 'doctor_ready', 'reinstated', 'cancelled', 'rescheduled', 'no_show', 'completed', 'prescription', 'member_welcome', 'queue_status'] as const;
 export type TemplateEvent = (typeof TEMPLATE_EVENTS)[number];
 
 export const VERTICALS = ['clinic', 'dental', 'hospital', 'gym', 'salon', 'hotel', 'other'] as const;
 export type Vertical = (typeof VERTICALS)[number];
 
 /** Where each `{{n}}` gets its value when a message is sent. */
-export const VARIABLE_SOURCES = ['customer_name', 'business_name', 'appointment_date', 'appointment_time', 'service_name', 'appointment_ref', 'token_number', 'doctor_name', 'member_code', 'package_name', 'membership_start', 'membership_end'] as const;
+export const VARIABLE_SOURCES = ['customer_name', 'business_name', 'appointment_date', 'appointment_time', 'service_name', 'appointment_ref', 'token_number', 'doctor_name', 'member_code', 'package_name', 'membership_start', 'membership_end', 'status_link', 'queue_link_key'] as const;
 export type VariableSource = (typeof VARIABLE_SOURCES)[number];
 
 export interface TemplateVariable {
@@ -45,6 +45,20 @@ export interface TemplateVariable {
   name: string;
   source: VariableSource;
   fallback: string;
+  example: string;
+}
+
+/**
+ * A "visit website" button. `path` is relative (e.g. `/queue/my/{{1}}`): the
+ * site origin is added when the template is submitted, so one library serves
+ * every deployment. `{{1}}` is filled from `source` when the message is sent.
+ * Links go in a button rather than the body: Meta reviews body URLs strictly.
+ */
+export interface TemplateUrlButton {
+  type: 'URL';
+  text: string;
+  path: string;
+  source: VariableSource;
   example: string;
 }
 
@@ -61,7 +75,32 @@ export interface LibraryTemplate {
   /** 'document' = PDF attached as the template header (prescriptions). */
   headerType?: 'none' | 'document';
   variables: TemplateVariable[];
+  buttons?: TemplateUrlButton[];
   version: number;
+}
+
+/** Patient live-queue page; `{{1}}` is the appointment's signed key. */
+export const QUEUE_BUTTON_PATH = '/queue/my/{{1}}';
+const QUEUE_KEY_EXAMPLE = '0f8fad5b-d9cb-469f-a165-70867728950e.Xk2pQ9vLm3RtY8wZa1bC4dE7fG0hJ2kN';
+
+/** Reads stored template buttons (MessageTemplate.buttons), keeping only valid URL buttons. */
+export function readUrlButtons(v: unknown): TemplateUrlButton[] {
+  if (!Array.isArray(v)) return [];
+  return v
+    .filter((b): b is Record<string, unknown> => Boolean(b) && typeof b === 'object' && (b as { type?: unknown }).type === 'URL')
+    .map((b) => ({
+      type: 'URL' as const,
+      text: String(b.text ?? '').slice(0, 25),
+      path: String(b.path ?? b.url ?? ''),
+      source: (VARIABLE_SOURCES as readonly string[]).includes(String(b.source)) ? (b.source as VariableSource) : 'queue_link_key',
+      example: String(b.example ?? ''),
+    }))
+    .filter((b) => b.text && b.path);
+}
+
+/** A button's link: relative paths get the site origin; absolute links are kept. */
+export function buttonUrl(button: Pick<TemplateUrlButton, 'path'>, origin: string): string {
+  return /^https?:\/\//i.test(button.path) ? button.path : `${origin.replace(/\/+$/, '')}${button.path.startsWith('/') ? '' : '/'}${button.path}`;
 }
 
 export const TEMPLATE_KEYS: Record<TemplateEvent, string> = {
@@ -76,6 +115,7 @@ export const TEMPLATE_KEYS: Record<TemplateEvent, string> = {
   reinstated: 'appointment_reinstated',
   no_show: 'appointment_missed',
   member_welcome: 'gym_membership_activated',
+  queue_status: 'appointment_live_queue_status',
 };
 
 export const EVENT_LABEL: Record<TemplateEvent, string> = {
@@ -90,6 +130,7 @@ export const EVENT_LABEL: Record<TemplateEvent, string> = {
   reinstated: 'Appointment reinstated',
   no_show: 'Missed appointment (no-show)',
   member_welcome: 'Membership activated (welcome)',
+  queue_status: 'Live queue status link',
 };
 
 interface Terms {
@@ -128,6 +169,8 @@ function vars(t: Terms, which: VariableSource[]): TemplateVariable[] {
     package_name: { name: 'Package', fallback: 'your membership', example: 'Quarterly Membership' },
     membership_start: { name: 'Valid from', fallback: 'today', example: '1 Dec 2026' },
     membership_end: { name: 'Valid until', fallback: 'the end date', example: '28 Feb 2027' },
+    status_link: { name: 'Live queue link', fallback: '-', example: 'https://app.chatnexgen.com/queue/my/0f8fad5b-d9cb-469f-a165-70867728950e.Xk2pQ9' },
+    queue_link_key: { name: 'Live queue link code', fallback: '-', example: QUEUE_KEY_EXAMPLE },
   };
   return which.map((source, i) => ({ position: i + 1, source, ...meta[source] }));
 }
@@ -228,6 +271,22 @@ Please show your queue number at the reception when you arrive. Reply to this me
         bodyText: `Hello {{1}},\n\nWelcome to {{2}}. Your membership has been activated.\n\nMember ID: {{3}}\nPackage: {{4}}\nValid from: {{5}}\nValid until: {{6}}\n\nPlease show your member ID at the front desk on your first visit. Reply to this message if you have any questions.`,
         variables: vars(t, ['customer_name', 'business_name', 'member_code', 'package_name', 'membership_start', 'membership_end']),
       };
+    case 'queue_status':
+      return {
+        ...base,
+        title: 'Live queue status link',
+        description: 'Healthcare: sent right after booking, with a private link where the patient follows the live queue for their doctor and date.',
+        bodyText: `Hello {{1}},
+
+Your appointment at {{2}} is booked. Use the button below to follow the live queue for your doctor on {{3}}.
+
+Clinic queue no.: {{4}}
+Time: {{5}}
+
+The page shows the number being seen now and how many patients are ahead of you. Reply to this message if you need any help.`,
+        variables: vars(t, ['customer_name', 'business_name', 'appointment_date', 'token_number', 'appointment_time']),
+        buttons: [{ type: 'URL', text: 'View live queue', path: QUEUE_BUTTON_PATH, source: 'queue_link_key', example: QUEUE_KEY_EXAMPLE }],
+      };
     case 'prescription':
       return {
         ...base,
@@ -248,7 +307,7 @@ export const FITNESS_VERTICALS: readonly Vertical[] = ['gym'];
 
 /** The predefined collection for a vertical (one template per lifecycle event). */
 export function libraryFor(vertical: Vertical): LibraryTemplate[] {
-  const healthcareOnly: TemplateEvent[] = ['token_confirmation', 'prescription'];
+  const healthcareOnly: TemplateEvent[] = ['token_confirmation', 'prescription', 'queue_status'];
   const fitnessOnly: TemplateEvent[] = ['member_welcome'];
   return TEMPLATE_EVENTS.filter((e) => (!healthcareOnly.includes(e) || TOKEN_VERTICALS.includes(vertical)) && (!fitnessOnly.includes(e) || FITNESS_VERTICALS.includes(vertical))).map((e) => build(vertical, e));
 }

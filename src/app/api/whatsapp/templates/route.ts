@@ -12,6 +12,8 @@ import { buildComponents, draftFromBody, toLocalStatus, toMetaCategory } from '@
 import { isMediaHandle, validateTemplate } from '@/lib/whatsapp/template-rules'
 import { requireTenant, requireWhatsAppCreds } from '@/lib/whatsapp/template-context'
 import { checkRateLimit, rateLimitResponse, RATE_LIMITS } from '@/lib/rate-limit'
+import { tenantDb } from '@/server/kernel'
+import { provisionTemplates } from '@/server/services/utility-template.service'
 
 /**
  * WhatsApp Message Template management with Meta's approval workflow.
@@ -36,6 +38,10 @@ export async function GET() {
   try {
     const ctx = await requireTenant()
     if (!ctx.ok) return ctx.response
+
+    // The built-in appointment templates (incl. the live queue link) appear
+    // here by default, as drafts ready to submit. Idempotent and best-effort.
+    await provisionTemplates(tenantDb(ctx.value.tenantId), ctx.value).catch((e) => console.warn('Template provisioning skipped:', e instanceof Error ? e.message : e))
 
     const templates = await prisma.messageTemplate.findMany({
       where: { tenantId: ctx.value.tenantId },

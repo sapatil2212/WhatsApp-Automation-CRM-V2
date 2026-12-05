@@ -9,6 +9,8 @@
  *   no_show        when staff marks it no-show (offer to rebook)
  *   health_2d      2 days after a completed visit ("how are you feeling?")
  *   followup_3d    3 days after a completed visit (follow-up / review booking)
+ *   queue_link     right after the confirmation: the patient's private live-queue page
+ *                  (healthcare bookings with a doctor and a queue number)
  *
  * Each step is recorded in `Appointment.remindersSent` so it fires once.
  * Times are interpreted in APP_TIMEZONE (default Asia/Kolkata).
@@ -18,16 +20,28 @@ import { publicSiteUrl } from '../site-origin';
 import type { Prisma } from '@prisma/client';
 
 import { getLogger, systemDb } from '../kernel';
+import { patientQueueKey } from '@/lib/healthcare/queue-display-key';
 import { bookingSlugFor } from './booking-slug';
 import { doctorTitle, pretty, prettyTime } from './booking-notify';
 import { appointmentValues, deliverAppointmentMessage, type NotifyEvent } from './appointment-notify';
 import { readReminderSettings } from './utility-template.service';
+
+/** True for an origin a patient's phone can reach (not localhost / a private address). */
+export function isPublicOrigin(origin: string): boolean {
+  try {
+    const host = new URL(origin).hostname;
+    return !/^(localhost|127\.|0\.0\.0\.0|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|\[?::1\]?$)|\.localhost$|\.test$/i.test(host);
+  } catch {
+    return false;
+  }
+}
 
 /** Which template event a lifecycle step uses. */
 export function eventForStep(step: LifecycleStep): NotifyEvent {
   if (step === 'confirmation') return 'confirmation';
   if (step === 'completed') return 'completed';
   if (step === 'no_show') return 'no_show';
+  if (step === 'queue_link') return 'queue_status';
   if (step === 'r_1d' || step === 'r_2h' || step === 'r_1h' || step === 'r_30m') return 'reminder';
   return 'followup';
 }
@@ -36,7 +50,7 @@ const log = getLogger('appointment-lifecycle');
 const TZ = process.env.APP_TIMEZONE || 'Asia/Kolkata';
 const HOUR = 3_600_000;
 
-export type LifecycleStep = 'confirmation' | 'r_1d' | 'r_2h' | 'r_1h' | 'r_30m' | 'completed' | 'no_show' | 'health_2d' | 'followup_3d';
+export type LifecycleStep = 'confirmation' | 'queue_link' | 'r_1d' | 'r_2h' | 'r_1h' | 'r_30m' | 'completed' | 'no_show' | 'health_2d' | 'followup_3d';
 
 /** Reminder intervals a tenant can switch on/off (Tenant.settings.appointmentReminders). */
 export type ReminderToggles = Partial<Record<'r_1d' | 'r_2h' | 'r_1h' | 'r_30m', boolean>>;
@@ -59,7 +73,7 @@ export function appointmentInstant(date: Date, time: string): Date {
 }
 
 /** Which step is due now for an appointment (pure — unit tested). */
-export function dueStep(input: { status: string; at: Date; createdAt: Date; updatedAt: Date; sent: Record<string, unknown>; now: Date; reminders?: ReminderToggles; consultationStarted?: boolean }): LifecycleStep | null {
+export function dueStep(input: { status: string; at: Date; createdAt: Date; updatedAt: Date; sent: Record<string, unknown>; now: Date; reminders?: ReminderToggles; consultationStarted?: boolean; queueLink?: boolean }): LifecycleStep | null {
   const { status, at, sent, now } = input;
   const until = at.getTime() - now.getTime();
   const has = (k: LifecycleStep) => Boolean(sent[k]);
@@ -69,7 +83,12 @@ export function dueStep(input: { status: string; at: Date; createdAt: Date; upda
     if (until <= 0) return null;
     // The patient is already with the doctor (called in early from the queue).
     if (input.consultationStarted) return null;
-    if (!has('confirmation') && now.getTime() - input.createdAt.getTime() < 6 * HOUR) return 'confirmation';
+    const age = now.getTime() - input.createdAt.getTime();
+    if (!has('confirmation') && age < 6 * HOUR) return 'confirmation';
+    // The live-queue link follows the confirmation (or, when another path sent
+    // that without recording it, a few minutes after booking). Only for recent
+    // bookings, so existing appointments are not messaged when this ships.
+    if (input.queueLink && !has('queue_link') && age < 48 * HOUR && (has('confirmation') || age > 3 * 60_000)) return 'queue_link';
     // Closest reminder first; a later one makes the earlier ones obsolete.
     if (on.r_30m && until <= 0.6 * HOUR) return has('r_30m') ? null : 'r_30m';
     if (on.r_1h && until <= 1.25 * HOUR) return has('r_1h') || has('r_30m') ? null : 'r_1h';
@@ -94,13 +113,18 @@ export function dueStep(input: { status: string; at: Date; createdAt: Date; upda
 }
 
 /** Patient-facing text for a lifecycle step. Exported so staff actions send the same wording. */
-export function messageFor(step: LifecycleStep, a: { patient: string; clinic: string; doctor: string | null; date: Date; time: string; token?: number; link: string }): string {
+export function messageFor(step: LifecycleStep, a: { patient: string; clinic: string; doctor: string | null; date: Date; time: string; token?: number; link: string; statusLink?: string }): string {
   const who = a.patient ? `${a.patient.split(/\s+/)[0]} ji` : 'there';
   const when = `${pretty(a.date)} at ${prettyTime(a.time)}`;
   const tok = a.token ? `\n🎟️ Clinic Queue No: *${a.token}*` : '';
   switch (step) {
     case 'confirmation':
       return `✅ Hello ${who}, your appointment with ${doctorTitle(a.doctor)} at ${a.clinic} is confirmed for ${when}.${tok}\n\nReply *CANCEL* to cancel or *RESCHEDULE* to change.`;
+    case 'queue_link':
+      return `📍 Hello ${who}, follow the live queue for your appointment with ${doctorTitle(a.doctor)} at ${a.clinic} (${when}):
+${a.statusLink ?? ''}${tok}
+
+The page shows the number being seen now and how many patients are ahead of you.`;
     case 'r_1d':
       return `⏰ Reminder: Hello ${who}, your appointment with ${doctorTitle(a.doctor)} at ${a.clinic} is *tomorrow*, ${when}.${tok}\n\nPlease reply *YES* to confirm or *RESCHEDULE* if you can't make it.`;
     case 'r_2h':
@@ -160,7 +184,9 @@ export async function runAppointmentLifecycle(now = new Date(), opts: { appointm
       take: 1000,
     }),
   ]);
-  const rows = [...upcoming, ...recent];  const site = publicSiteUrl();
+  const rows = [...upcoming, ...recent];
+  const site = publicSiteUrl();
+  const publicSite = isPublicOrigin(site);
   let sent = 0;
   // Per-tenant reminder intervals (Tenant is global → read by explicit id).
   const tenantIds = [...new Set(rows.map((r) => r.clinic.tenantId))];
@@ -172,7 +198,9 @@ export async function runAppointmentLifecycle(now = new Date(), opts: { appointm
     if (a.detail && !a.detail.whatsappConsent) continue;
     const record = (a.remindersSent as Record<string, unknown> | null) ?? {};
     const at = appointmentInstant(a.appointmentDate, a.appointmentTime);
-    const step = dueStep({ status: a.status, at, createdAt: a.createdAt, updatedAt: a.updatedAt, sent: record, now, reminders: reminderSettings.get(a.clinic.tenantId), consultationStarted: Boolean(a.consultation && a.consultation.status !== 'cancelled') });
+    // Only a link patients can open: never a localhost dev origin.
+    const statusLink = publicSite && a.doctorId && typeof record.token === 'number' ? `${site}/queue/my/${patientQueueKey(a.id)}` : '';
+    const step = dueStep({ status: a.status, at, createdAt: a.createdAt, updatedAt: a.updatedAt, sent: record, now, reminders: reminderSettings.get(a.clinic.tenantId), consultationStarted: Boolean(a.consultation && a.consultation.status !== 'cancelled'), queueLink: Boolean(statusLink) });
     if (!step) continue;
 
     // Claim first so two ticks can never double-send.
@@ -190,6 +218,7 @@ export async function runAppointmentLifecycle(now = new Date(), opts: { appointm
       time: a.appointmentTime,
       token: typeof record.token === 'number' ? record.token : undefined,
       link: site ? `${site}/book/${await bookingSlugFor(a.clinic.id)}` : '',
+      statusLink,
     });
     const date = a.appointmentDate.toISOString().slice(0, 10);
     // Inside 24h → this text; outside → the tenant's approved utility template.
@@ -215,6 +244,8 @@ export async function runAppointmentLifecycle(now = new Date(), opts: { appointm
         department: a.detail?.department?.name ?? a.doctor?.specialization,
         ref: a.detail?.appointmentRef,
         token: typeof record.token === 'number' ? record.token : undefined,
+        statusLink,
+        statusKey: statusLink ? patientQueueKey(a.id) : null,
       }),
     });
     const ok = result.status === 'sent' || result.status === 'duplicate';

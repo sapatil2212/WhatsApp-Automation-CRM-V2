@@ -49,6 +49,7 @@ const EVENT_AUDIENCE: Record<string, Audience> = {
   token_confirmation: 'healthcare',
   prescription: 'healthcare',
   doctor_ready: 'healthcare',
+  queue_status: 'healthcare',
   member_welcome: 'fitness',
 };
 

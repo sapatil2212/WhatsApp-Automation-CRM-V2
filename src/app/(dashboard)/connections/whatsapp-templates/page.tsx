@@ -6,6 +6,7 @@ import { toast } from 'sonner';
 import {
   AlertTriangle, BellRing, CheckCircle2, Clock, Eye, FileText, Info, Loader2, MoreHorizontal, Pencil, Power, RefreshCw,
   RotateCcw, Send, Trash2, X, XCircle,
+  ExternalLink,
 } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
@@ -29,6 +30,8 @@ interface Tpl {
   bodyText: string;
   footerText: string | null;
   headerType?: string | null;
+  /** Link buttons (e.g. "View live queue"); `url` is what Meta reviews. */
+  buttons?: Array<{ text: string; url: string }>;
   variables: TemplateVariable[];
   status: string;
   displayStatus: string;
@@ -95,6 +98,8 @@ const SOURCE_LABEL: Record<VariableSource, string> = {
   package_name: 'Package',
   membership_start: 'Membership start',
   membership_end: 'Membership end',
+  status_link: 'Live queue link',
+  queue_link_key: 'Live queue link code',
 };
 const SUBMITTABLE = ['Draft', 'Rejected', 'Paused', 'Disabled'];
 const canSubmit = (t: { status: string; issues: string[] }) => SUBMITTABLE.includes(t.status) && t.issues.length === 0;
@@ -132,14 +137,22 @@ function Modal({ title, onClose, children, footer, wide }: { title: string; onCl
 }
 
 /** WhatsApp-style bubble with sample values filled in. */
-function Bubble({ body, footer, vars }: { body: string; footer: string | null; vars: TemplateVariable[] }) {
+function Bubble({ body, footer, vars, buttons }: { body: string; footer: string | null; vars: TemplateVariable[]; buttons?: Array<{ text: string; url: string }> }) {
   return (
     <div className="rounded-xl bg-[#e5ddd5] p-4 dark:bg-[#0b141a]">
       <div className="max-w-[320px] rounded-lg rounded-tl-none bg-white p-3 text-[13px] leading-relaxed text-[#111b21] shadow-sm dark:bg-[#202c33] dark:text-[#e9edef]">
         <p className="whitespace-pre-wrap">{fill(body, vars)}</p>
         {footer && <p className="mt-1.5 text-[11px] text-[#667781] dark:text-[#8696a0]">{footer}</p>}
         <p className="mt-1 text-right text-[10px] text-[#667781] dark:text-[#8696a0]">10:30 AM</p>
+        {buttons?.map((b) => (
+          <div key={b.text} className="-mx-3 -mb-3 mt-2 border-t border-[#e9edef] px-3 py-2 text-center text-[13px] font-medium text-[#027eb5] dark:border-[#2a3942] dark:text-[#53bdeb]" title={b.url}>
+            <ExternalLink className="mr-1 inline size-3.5 align-[-2px]" />{b.text}
+          </div>
+        ))}
       </div>
+      {buttons?.map((b) => (
+        <p key={b.text} className="mt-2 break-all text-[11px] text-[#667781] dark:text-[#8696a0]">Button link: {b.url}</p>
+      ))}
     </div>
   );
 }
@@ -473,7 +486,7 @@ export default function WhatsappTemplatesPage() {
           }
         >
           <div className="grid gap-5 md:grid-cols-2">
-            <Bubble body={preview.bodyText} footer={preview.footerText} vars={preview.variables} />
+            <Bubble body={preview.bodyText} footer={preview.footerText} vars={preview.variables} buttons={preview.buttons} />
             <div className="space-y-4 text-sm">
               <dl className="grid grid-cols-[110px_1fr] gap-y-2">
                 <dt className="text-muted-foreground">Meta name</dt><dd className="font-mono text-xs">{preview.name}</dd>
@@ -609,7 +622,7 @@ function EditModal({ tpl, onClose, onSaved }: { tpl: Tpl; onClose: () => void; o
         </div>
         <div className="space-y-3">
           <Label>Preview</Label>
-          <Bubble body={body} footer={footer || null} vars={synced} />
+          <Bubble body={body} footer={footer || null} vars={synced} buttons={tpl.buttons} />
           {issues.length > 0 ? (
             <ul className="list-disc space-y-1 rounded-lg bg-amber-500/10 p-3 pl-6 text-xs text-amber-700 dark:text-amber-400">{issues.map((i) => <li key={i}>{i}</li>)}</ul>
           ) : (

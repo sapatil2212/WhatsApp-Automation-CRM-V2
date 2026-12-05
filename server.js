@@ -155,6 +155,14 @@ app.prepare().then(() => {
       }
     });
 
+    // Waiting-room queue screens (no sign-in). The room name is an HMAC the
+    // server hands out only with a valid display link, and the room carries
+    // only "the queue changed" pings; the screen re-reads through its link.
+    // See src/lib/healthcare/queue-display-key.ts.
+    socket.on("join-queue-display", (room) => {
+      if (typeof room === "string" && /^qd:[a-f0-9]{40}$/.test(room)) socket.join(room);
+    });
+
     socket.on("disconnect", () => {
       console.log("[Socket.io] Client disconnected:", socket.id);
     });

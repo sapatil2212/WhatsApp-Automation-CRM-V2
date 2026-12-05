@@ -36,6 +36,7 @@ import {
   CreditCard,
   Package,
   UsersRound,
+  MonitorPlay,
 } from "lucide-react";
 
 interface NavItem {
@@ -95,6 +96,7 @@ export function Sidebar({ open = false, onClose }: SidebarProps) {
     ...(isHealthcare
       ? [
           { href: "/healthcare/consultations", label: "Consultation", icon: Stethoscope },
+          { href: "/healthcare/live-queue", label: "Live Queue", icon: MonitorPlay },
           { href: "/healthcare/patients", label: "Patients", icon: ClipboardList },
           { href: "/healthcare/prescription-settings", label: "Prescription Setup", icon: FileSignature },
         ]

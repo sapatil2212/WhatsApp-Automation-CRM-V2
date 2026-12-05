@@ -50,9 +50,11 @@ import {
   computeDaySlots,
   todayIn,
   todayUtc,
+  weekdayOf,
   type DayTiming,
   type DoctorAvailabilityInput,
 } from './availability';
+import { daySlots, isWeeklySchedule, type Weekday } from '@/lib/healthcare/schedule';
 
 /** Fallback consultation length when no service defines one. */
 const DEFAULT_SLOT_MINUTES = 30;
@@ -206,6 +208,16 @@ export class AppointmentService {
    * older schedule, or the day has no grid).
    */
   async slotNumber(doctorId: string, date: string, time: string): Promise<number | null> {
+    const day = await this.daySchedule(doctorId, date);
+    const index = day.slots.findIndex((slot) => slot.time === time.slice(0, 5));
+    return index >= 0 ? index + 1 : null;
+  }
+
+  /**
+   * Every slot of a doctor's day, booked or not and past or not, with its
+   * length. A slot's 1-based position is its queue token (see slotNumber).
+   */
+  async daySchedule(doctorId: string, date: string): Promise<{ slots: Array<{ time: string; minutes: number }>; closedReason: string | null }> {
     const clinic = await this.requireClinic();
     const context = await this.loadSlotContext(clinic.id, doctorId);
     const day = computeDaySlots({
@@ -219,8 +231,12 @@ export class AppointmentService {
       now: new Date(`${addDays(date, -2)}T00:00:00.000Z`),
       timeZone: CLINIC_TIME_ZONE,
     });
-    const index = day.slots.indexOf(time.slice(0, 5));
-    return index >= 0 ? index + 1 : null;
+    const weekly = context.doctorAvailability.weeklySlots;
+    const lengths = isWeeklySchedule(weekly) ? new Map(daySlots(weekly.days[weekdayOf(date) as Weekday]).map((s) => [s.start, s.minutes])) : null;
+    return {
+      slots: day.slots.map((time) => ({ time, minutes: lengths?.get(time) ?? context.slotMinutes })),
+      closedReason: day.slots.length ? null : day.closedReason,
+    };
   }
 
   /**

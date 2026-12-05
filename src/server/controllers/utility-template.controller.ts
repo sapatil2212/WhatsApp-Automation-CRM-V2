@@ -14,6 +14,7 @@
 import { z } from 'zod';
 
 import { createHandler } from '../kernel';
+import { requestOrigin } from '../site-origin';
 import {
   bulkUtilityTemplates,
   deleteUtilityTemplate,
@@ -78,7 +79,7 @@ export const utilityTemplateController = {
     body: z.object({ action: z.enum(['submit', 'delete']), ids: z.array(z.string().uuid()).min(1).max(50) }),
     response: loose,
     rateLimit: { limit: 10, windowMs: 60_000 },
-    handle: async ({ ctx, db, body }) => bulkUtilityTemplates(db, { tenantId: ctx.tenantId, userId: ctx.userId }, body.action, body.ids),
+    handle: async ({ ctx, db, body, request }) => bulkUtilityTemplates(db, { tenantId: ctx.tenantId, userId: ctx.userId }, body.action, body.ids, requestOrigin(request)),
   }),
 
   submit: createHandler({
@@ -88,7 +89,7 @@ export const utilityTemplateController = {
     response: loose,
     message: 'Submitted to Meta for review.',
     rateLimit: { limit: 20, windowMs: 60_000 },
-    handle: async ({ ctx, db, params }) => submitUtilityTemplate(db, { tenantId: ctx.tenantId, userId: ctx.userId }, params.id),
+    handle: async ({ ctx, db, params, request }) => submitUtilityTemplate(db, { tenantId: ctx.tenantId, userId: ctx.userId }, params.id, requestOrigin(request)),
   }),
 
   sync: createHandler({

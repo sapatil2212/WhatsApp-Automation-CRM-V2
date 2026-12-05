@@ -21,8 +21,10 @@ import {
   detectVertical,
   EVENT_LABEL,
   libraryVersionFor,
+  buttonUrl,
   libraryFor,
   lintUtilityBody,
+  readUrlButtons,
   TEMPLATE_EVENTS,
   TEMPLATE_KEYS,
   VARIABLE_SOURCES,
@@ -36,6 +38,7 @@ import {
 import { ConflictError, ExternalApiError, NotFoundError, systemDb, ValidationError, type TenantDb } from '../kernel';
 import { buildTemplateComponents, toLocalStatus } from './template-components';
 import { WhatsappTransport } from './whatsapp-transport';
+import { configuredSiteUrl, publicSiteUrl } from '../site-origin';
 import { renderPrescriptionPdf, type RxSnapshot } from './prescription-pdf';
 
 /** Neutral sample used only as the header example Meta reviews. */
@@ -154,6 +157,8 @@ function toDto(row: TemplateRow, latestApprovedId: string | null) {
     bodyText: row.bodyText,
     footerText: row.footerText,
     headerType: row.headerType,
+    /** Link buttons; `url` uses the current site origin (the one sent to Meta on submit). */
+    buttons: readUrlButtons(row.buttons).map((b) => ({ ...b, url: buttonUrl(b, [configuredSiteUrl(), publicSiteUrl()].find((o) => isPublicSite(o)) ?? publicSiteUrl()) })),
     variables,
     status: row.status,
     displayStatus: displayStatus(row),
@@ -203,7 +208,7 @@ export async function provisionTemplates(db: TenantDb, ctx: { tenantId: string; 
       if (draft) {
         await db.messageTemplate.updateMany({
           where: { id: draft.id },
-          data: { bodyText: t.bodyText, footerText: t.footerText, vertical: v, libraryVersion: t.version, variables: t.variables as unknown as Prisma.InputJsonValue },
+          data: { bodyText: t.bodyText, footerText: t.footerText, vertical: v, libraryVersion: t.version, variables: t.variables as unknown as Prisma.InputJsonValue, buttons: (t.buttons ?? undefined) as unknown as Prisma.InputJsonValue },
         });
       }
       continue;
@@ -235,6 +240,7 @@ export async function provisionTemplates(db: TenantDb, ctx: { tenantId: string; 
         version: 1,
         isEnabled: true,
         variables: t.variables as unknown as Prisma.InputJsonValue,
+        ...(t.buttons ? { buttons: t.buttons as unknown as Prisma.InputJsonValue } : {}),
       } as never,
     });
     created += 1;
@@ -328,6 +334,7 @@ export async function updateUtilityTemplate(db: TenantDb, ctx: { tenantId: strin
       libraryVersion: row.libraryVersion,
       version,
       isEnabled: true,
+      ...(row.buttons ? { buttons: row.buttons as Prisma.InputJsonValue } : {}),
       ...data,
     } as never,
     select: { id: true },
@@ -344,8 +351,14 @@ export async function resetToLibrary(db: TenantDb, ctx: { tenantId: string; user
   return updateUtilityTemplate(db, ctx, id, { bodyText: lib.bodyText, footerText: lib.footerText, language: lib.language, variables: lib.variables });
 }
 
-export async function submitUtilityTemplate(db: TenantDb, ctx: { tenantId: string; userId: string }, id: string) {
+export async function submitUtilityTemplate(db: TenantDb, ctx: { tenantId: string; userId: string }, id: string, origin?: string) {
   const row = await loadRow(db, id);
+  // Link buttons point at this site; Meta must see an address patients can open.
+  const urlButtons = readUrlButtons(row.buttons);
+  const site = [configuredSiteUrl(), publicSiteUrl(), origin ?? ''].find((o) => isPublicSite(o)) ?? '';
+  if (urlButtons.length && !site) {
+    throw new ValidationError('The "View live queue" button needs your live site address (https). Set NEXT_PUBLIC_SITE_URL to it, or submit this template from the live site.');
+  }
   if (row.status === 'Approved') throw new ConflictError('This template is already approved by Meta. Edit it to submit a new version.');
   if (row.status === 'Pending') throw new ConflictError('This template is already waiting for Meta review.');
   const variables = readVariables(row.variables);
@@ -380,6 +393,7 @@ export async function submitUtilityTemplate(db: TenantDb, ctx: { tenantId: strin
         version,
         isEnabled: true,
         variables: variables as unknown as Prisma.InputJsonValue,
+        ...(row.buttons ? { buttons: row.buttons as Prisma.InputJsonValue } : {}),
       } as never,
       select: { id: true },
     });
@@ -402,6 +416,7 @@ export async function submitUtilityTemplate(db: TenantDb, ctx: { tenantId: strin
     bodyText: target.bodyText,
     bodyExample: variables.map((v) => v.example),
     footerText: target.footerText ?? undefined,
+    buttons: urlButtons.map((b) => ({ type: 'URL' as const, text: b.text, url: buttonUrl(b, site), example: b.example ? buttonUrl({ path: b.path.replace(/\{\{\s*1\s*\}\}/, b.example) }, site) : undefined })),
   });
 
   let result: { status: string; id?: string };
@@ -496,12 +511,12 @@ export async function deleteUtilityTemplate(db: TenantDb, id: string): Promise<v
 export type BulkResult = { id: string; name: string; ok: boolean; error?: string };
 
 /** Submits or deletes several templates; one failure doesn't stop the rest. */
-export async function bulkUtilityTemplates(db: TenantDb, ctx: { tenantId: string; userId: string }, action: 'submit' | 'delete', ids: string[]): Promise<{ results: BulkResult[]; succeeded: number; failed: number }> {
+export async function bulkUtilityTemplates(db: TenantDb, ctx: { tenantId: string; userId: string }, action: 'submit' | 'delete', ids: string[], origin?: string): Promise<{ results: BulkResult[]; succeeded: number; failed: number }> {
   const results: BulkResult[] = [];
   for (const id of [...new Set(ids)]) {
     const name = (await db.messageTemplate.findFirst({ where: { id, eventType: { not: null } }, select: { name: true } }))?.name ?? id;
     try {
-      if (action === 'submit') await submitUtilityTemplate(db, ctx, id);
+      if (action === 'submit') await submitUtilityTemplate(db, ctx, id, origin);
       else await deleteUtilityTemplate(db, id);
       results.push({ id, name, ok: true });
     } catch (error) {
@@ -525,4 +540,14 @@ export async function saveReminderSettings(tenantId: string, settings: Record<Re
   const current = tenant.settings && typeof tenant.settings === 'object' ? (tenant.settings as Record<string, unknown>) : {};
   await systemDb.tenant.update({ where: { id: tenantId }, data: { settings: { ...current, appointmentReminders: settings } as Prisma.InputJsonValue } });
   return readReminderSettings({ appointmentReminders: settings });
+}
+
+/** An https origin patients' phones can open (not localhost or a private address). */
+export function isPublicSite(origin: string): boolean {
+  try {
+    const u = new URL(origin);
+    return u.protocol === 'https:' && !/^(localhost|127\.|0\.0\.0\.0|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|\[)|\.(localhost|test|local)$/i.test(u.hostname);
+  } catch {
+    return false;
+  }
 }

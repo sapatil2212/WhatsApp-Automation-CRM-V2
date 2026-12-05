@@ -24,6 +24,7 @@ describe('template library', () => {
       'appointment_reminder', 'appointment_ready_now', 'appointment_reinstated', 'appointment_cancelled', 'appointment_rescheduled', 'appointment_missed', 'appointment_completed',
       ...(healthcare ? ['patient_prescription_delivery'] : []),
       ...(v === 'gym' ? ['gym_membership_activated'] : []),
+      ...(healthcare ? ['appointment_live_queue_status'] : []),
     ]);
     for (const t of lib) {
       expect(t.category).toBe('Utility');

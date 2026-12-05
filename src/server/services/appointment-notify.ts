@@ -17,7 +17,7 @@
 
 import type { Prisma } from '@prisma/client';
 
-import { EVENT_LABEL, mapVariables, type TemplateEvent, type VariableSource } from '@/lib/whatsapp/appointment-template-library';
+import { EVENT_LABEL, mapVariables, readUrlButtons, type TemplateEvent, type VariableSource } from '@/lib/whatsapp/appointment-template-library';
 import { getLogger, systemDb, tenantDb } from '../kernel';
 import { notifyTenant, sendTenantText } from './booking-notify';
 import { pickActive, readVariables } from './utility-template.service';
@@ -59,8 +59,8 @@ export interface DeliverResult {
 export interface DeliverDeps {
   windowOpen(tenantId: string, contactId: string | null, phone: string): Promise<boolean>;
   sendText(tenantId: string, phone: string, text: string, contactId: string | null): Promise<boolean>;
-  findTemplates(tenantId: string, event: TemplateEvent): Promise<Array<{ id: string; name: string; language: string; status: string; isEnabled: boolean; version: number; eventType: string | null; variables: unknown; bodyText: string }>>;
-  sendTemplate(tenantId: string, input: { to: string; templateName: string; language: string; params: string[] }): Promise<{ whatsappMessageId: string }>;
+  findTemplates(tenantId: string, event: TemplateEvent): Promise<Array<{ id: string; name: string; language: string; status: string; isEnabled: boolean; version: number; eventType: string | null; variables: unknown; bodyText: string; buttons?: unknown }>>;
+  sendTemplate(tenantId: string, input: { to: string; templateName: string; language: string; params: string[]; components?: Array<Record<string, unknown>> }): Promise<{ whatsappMessageId: string }>;
   claim(input: DeliverInput): Promise<{ id: string } | null>;
   finish(id: string, data: Record<string, unknown>): Promise<void>;
   recordInInbox(tenantId: string, contactId: string | null, text: string, templateName: string, messageId: string): Promise<void>;
@@ -129,7 +129,7 @@ const defaults: DeliverDeps = {
   findTemplates: (tenantId, event) =>
     systemDb.messageTemplate.findMany({
       where: { tenantId, eventType: event },
-      select: { id: true, name: true, language: true, status: true, isEnabled: true, version: true, eventType: true, variables: true, bodyText: true },
+      select: { id: true, name: true, language: true, status: true, isEnabled: true, version: true, eventType: true, variables: true, bodyText: true, buttons: true },
     }),
   async sendTemplate(tenantId, input) {
     const transport = await WhatsappTransport.forTenant(tenantDb(tenantId));
@@ -162,6 +162,32 @@ export function isTransient(message: string): boolean {
 
 function render(body: string, params: string[]): string {
   return body.replace(/\{\{(\d+)\}\}/g, (_, n) => params[Number(n) - 1] ?? '');
+}
+
+/**
+ * Meta components for a send. Plain body templates keep the simple `params`
+ * path; a template with a dynamic link button (`…/{{1}}`) also needs the
+ * button's value, e.g. the patient's live-queue link code.
+ */
+export function templateComponents(
+  params: string[],
+  buttons: unknown,
+  values: Partial<Record<VariableSource, string | null>>,
+): { components?: Array<Record<string, unknown>>; note: string } | { error: string } {
+  const dynamic = readUrlButtons(buttons)
+    .map((b, index) => ({ b, index }))
+    .filter(({ b }) => /\{\{\s*1\s*\}\}/.test(b.path));
+  if (!dynamic.length) return { note: '' };
+  const components: Array<Record<string, unknown>> = [];
+  if (params.length) components.push({ type: 'body', parameters: params.map((text) => ({ type: 'text', text })) });
+  const notes: string[] = [];
+  for (const { b, index } of dynamic) {
+    const value = (values[b.source] ?? '').trim();
+    if (!value) return { error: `The "${b.text}" button has no link for this appointment.` };
+    components.push({ type: 'button', sub_type: 'url', index: String(index), parameters: [{ type: 'text', text: value }] });
+    notes.push(`[${b.text}]`);
+  }
+  return { components, note: notes.length ? `\n\n${notes.join(' ')}` : '' };
 }
 
 export async function deliverAppointmentMessage(input: DeliverInput): Promise<DeliverResult> {
@@ -209,10 +235,15 @@ export async function deliverAppointmentMessage(input: DeliverInput): Promise<De
   }
 
   const params = mapVariables(readVariables(template.variables), input.values);
+  const built = templateComponents(params, template.buttons, input.values);
+  if ('error' in built) {
+    await finish('failed', { channel: 'template', templateId: template.id, templateName: template.name, templateVersion: template.version, errorMessage: built.error });
+    return { status: 'failed', channel: 'template', error: built.error };
+  }
   let lastError = '';
   for (let attempt = 0; attempt <= RETRY_DELAYS_MS.length; attempt++) {
     try {
-      const { whatsappMessageId } = await d.sendTemplate(input.tenantId, { to: phone, templateName: template.name, language: template.language, params });
+      const { whatsappMessageId } = await d.sendTemplate(input.tenantId, { to: phone, templateName: template.name, language: template.language, params, components: built.components });
       await finish('sent', {
         channel: 'template',
         templateId: template.id,
@@ -223,7 +254,7 @@ export async function deliverAppointmentMessage(input: DeliverInput): Promise<De
         attempts: { increment: attempt + 1 },
         errorMessage: null,
       });
-      await d.recordInInbox(input.tenantId, input.contactId, render(template.bodyText, params), template.name, whatsappMessageId).catch(() => undefined);
+      await d.recordInInbox(input.tenantId, input.contactId, render(template.bodyText, params) + built.note, template.name, whatsappMessageId).catch(() => undefined);
       return { status: 'sent', channel: 'template', messageId: whatsappMessageId };
     } catch (error) {
       lastError = error instanceof Error ? error.message : String(error);
@@ -248,6 +279,10 @@ export function appointmentValues(a: {
   serviceName?: string | null;
   ref?: string | null;
   token?: number | string | null;
+  /** Patient's private live-queue page. */
+  statusLink?: string | null;
+  /** Its code (the `{{1}}` of the template's "View live queue" button). */
+  statusKey?: string | null;
 }): Partial<Record<VariableSource, string>> {
   const d = new Date(`${a.date}T00:00:00Z`);
   const [h, m] = a.time.split(':').map(Number);
@@ -261,5 +296,7 @@ export function appointmentValues(a: {
     service_name: a.serviceName || (doctor ? `${doctor}${a.department ? ` (${a.department})` : ''}` : a.department || 'Appointment'),
     appointment_ref: a.ref ?? undefined,
     token_number: a.token !== null && a.token !== undefined && String(a.token) !== '' ? String(a.token) : undefined,
+    status_link: a.statusLink || undefined,
+    queue_link_key: a.statusKey || undefined,
   };
 }
