@@ -87,7 +87,7 @@ export function useApi<T>(path: string | null) {
 // ── layout bits ──────────────────────────────────────────────────────
 
 /**
- * The four everyday pages. Campaigns, automation jobs and settings are
+ * The everyday pages. Campaigns, automation jobs and settings are
  * advanced tools reached from links inside these pages; they highlight the
  * tab they belong to.
  */
@@ -95,6 +95,7 @@ export const REVIEW_TABS = [
   { href: '/reviews', label: 'Overview', also: ['/reviews/jobs', '/reviews/settings'] },
   { href: '/reviews/businesses', label: 'Businesses', also: [] },
   { href: '/reviews/qr-codes', label: 'QR codes', also: ['/reviews/campaigns'] },
+  { href: '/reviews/all-in-one', label: 'All-in-one QR', also: [] },
   { href: '/reviews/analytics', label: 'Analytics', also: [] },
 ];
 

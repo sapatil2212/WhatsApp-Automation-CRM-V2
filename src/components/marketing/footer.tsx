@@ -2,6 +2,7 @@
 
 import React from "react";
 import Link from "next/link";
+import { MetaLogo } from "@/components/marketing/meta-logo";
 import { useMarketingTheme } from "@/components/marketing/marketing-theme-provider";
 import { usePublicSettings } from "@/lib/cms/use-public-settings";
 
@@ -54,6 +55,17 @@ export function Footer() {
           <p className="text-xs font-medium text-[var(--m-text-secondary)]">
             {footer.attributionText}
           </p>
+          <div className="inline-flex items-center gap-3 rounded-xl border border-[var(--m-border-primary)] bg-[var(--m-bg-secondary)] px-3.5 py-2.5 shadow-sm">
+            <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-[#0467DF]/10">
+              <MetaLogo className="size-5" />
+            </span>
+            <span className="leading-tight">
+              <span className="block text-[10px] font-semibold uppercase tracking-wider text-[var(--m-text-tertiary)]">
+                Official partner
+              </span>
+              <span className="block text-sm font-semibold text-[var(--m-text-heading)]">Meta Business Partner</span>
+            </span>
+          </div>
         </div>
 
         {/* Product Column */}

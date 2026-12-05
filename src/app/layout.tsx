@@ -56,8 +56,8 @@ export const metadata: Metadata = {
   },
 };
 export const viewport: Viewport = {
-  themeColor: "#020617",
-  colorScheme: "dark",
+  themeColor: "#ffffff",
+  colorScheme: "light",
 };
 
 // Inline boot script — runs before React hydrates so the user's
@@ -82,23 +82,9 @@ const THEME_BOOT_SCRIPT = `
     document.documentElement.dataset.theme = ${JSON.stringify(DEFAULT_THEME)};
   }
   
-  try {
-    var savedMtheme = localStorage.getItem("chatnexgenai.mtheme");
-    var mtheme = "dark";
-    if (savedMtheme === "light" || savedMtheme === "dark") {
-      mtheme = savedMtheme;
-    }
-    // No system preference fallback — dark is always the default
-    document.documentElement.setAttribute("data-mtheme", mtheme);
-    if (mtheme === "dark") {
-      document.documentElement.classList.add("dark");
-    } else {
-      document.documentElement.classList.remove("dark");
-    }
-  } catch (_e) {
-    document.documentElement.setAttribute("data-mtheme", "dark");
-    document.documentElement.classList.add("dark");
-  }
+  // Light-only site: never apply dark mode.
+  document.documentElement.setAttribute("data-mtheme", "light");
+  document.documentElement.classList.remove("dark");
 })();
 `;
 
@@ -112,8 +98,8 @@ export default function RootLayout({
     <html
       lang="en"
       data-theme={DEFAULT_THEME}
-      data-mtheme="dark"
-      className={`${inter.variable} dark h-full antialiased`}
+      data-mtheme="light"
+      className={`${inter.variable} h-full antialiased`}
       suppressHydrationWarning
     >
       <head>
@@ -184,18 +170,19 @@ export default function RootLayout({
               ],
             }),
           }}
-        />      </head>
+        />
+      </head>
       <body className="min-h-full bg-background text-foreground font-sans" suppressHydrationWarning>
         <ThemeProvider>
           {children}
           <Toaster
-            theme="dark"
+            theme="light"
             position="top-right"
             toastOptions={{
               style: {
-                background: "rgb(30 41 59)",
-                border: "1px solid rgb(51 65 85)",
-                color: "white",
+                background: "#ffffff",
+                border: "1px solid rgb(226 232 240)",
+                color: "rgb(15 23 42)",
               },
             }}
           />

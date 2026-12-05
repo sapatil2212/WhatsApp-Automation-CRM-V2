@@ -15,11 +15,9 @@ export default function PricingPage() {
       title: "The Platform",
       rows: [
         { name: "Official WhatsApp Business API", self: "check", managed: "check", custom: "check" },
-        { name: "Shared Team Inbox", self: "check", managed: "check", custom: "check" },
+        { name: "Shared Team Inbox", self: "—", managed: "check", custom: "check" },
         { name: "No-Code Flow & Automation Builder", self: "check", managed: "check", custom: "check" },
         { name: "AI Assistant (trained on your docs)", self: "You set it up", managed: "We configure it", custom: "We configure it" },
-        { name: "27+ Integrations", self: "check", managed: "check", custom: "check" },
-        { name: "0% Message Markup", self: "check", managed: "check", custom: "check" },
         { name: "Click-to-WhatsApp Ads (CTWA)", self: "check", managed: "check", custom: "check" },
         { name: "Multiple WhatsApp numbers / branches", self: "Per number", managed: "Per number", custom: "check" }
       ]
@@ -39,7 +37,6 @@ export default function PricingPage() {
       title: "Support",
       rows: [
         { name: "Setup Guides & Support Group", self: "check", managed: "check", custom: "check" },
-        { name: "Dedicated Account Manager", self: "—", managed: "check", custom: "check" },
         { name: "Strategy Call", self: "—", managed: "Monthly", custom: "Monthly" },
         { name: "Priority Support & SLA", self: "—", managed: "—", custom: "check" }
       ]
@@ -90,7 +87,7 @@ export default function PricingPage() {
             glowColor={plan.popular ? "rgba(16, 185, 129, 0.15)" : "rgba(148, 163, 184, 0.08)"}
           >
             {plan.badge && (
-              <div className="absolute top-4 right-4 bg-emerald-500 !text-white text-[9px] font-extrabold uppercase px-2 py-0.5 rounded-full tracking-wider">
+              <div className="absolute top-4 right-4 bg-emerald-600 !text-white text-[9px] font-extrabold uppercase px-2 py-0.5 rounded-full tracking-wider">
                 {plan.badge}
               </div>
             )}
@@ -119,7 +116,7 @@ export default function PricingPage() {
                 {plan.selfServe ? (
                   <Link
                     href={`/signup?plan=${plan.id}`}
-                    className={`w-full py-3 rounded-xl text-xs font-bold transition-all text-center flex items-center justify-center gap-1.5 ${plan.popular ? "bg-emerald-500 !text-white hover:bg-emerald-400 shadow-[0_0_12px_rgba(16,185,129,0.2)]" : "bg-[var(--m-bg-secondary)] border border-[var(--m-border-primary)] hover:bg-[var(--m-bg-tertiary)] text-[var(--m-text-secondary)]"}`}
+                    className={`w-full py-3 rounded-xl text-xs font-bold transition-all text-center flex items-center justify-center gap-1.5 ${plan.popular ? "bg-emerald-600 !text-white hover:bg-emerald-700 shadow-[0_0_12px_rgba(16,185,129,0.2)]" : "bg-[var(--m-bg-secondary)] border border-[var(--m-border-primary)] hover:bg-[var(--m-bg-tertiary)] text-[var(--m-text-secondary)]"}`}
                   >
                     {plan.cta}
                   </Link>

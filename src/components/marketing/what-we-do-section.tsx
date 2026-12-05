@@ -39,14 +39,14 @@ const PILLARS: Pillar[] = [
 
 export function WhatWeDoSection() {
   return (
-    <section id="about" className="relative py-16 sm:py-20 px-8 sm:px-20 lg:px-32">
+    <section id="about" className="relative bg-[var(--m-bg-mint)] py-16 sm:py-20 px-8 sm:px-20 lg:px-32">
       <div className="mx-auto max-w-[1360px]">
         <div className="grid items-start gap-6 md:grid-cols-12 md:gap-8">
           <div className="flex flex-col md:col-span-6">
             <p className="text-xs font-semibold uppercase tracking-[0.16em] text-emerald-500">What We Do</p>
-            <h2 className="mt-3 text-2xl font-semibold leading-[1.12] tracking-tight text-[var(--m-text-heading)] sm:text-3xl md:text-4xl lg:text-5xl">
-              We solve daily WhatsApp <br className="hidden sm:inline" />
-              growth challenges
+            <h2 className="mt-3 text-2xl font-semibold leading-[1.12] tracking-tight text-[var(--m-text-heading)] sm:text-3xl md:text-[clamp(1.25rem,2.6vw,3rem)]">
+              <span className="sm:whitespace-nowrap">We solve daily WhatsApp</span>{" "}
+              <span className="sm:whitespace-nowrap">growth challenges</span>
             </h2>
           </div>
 

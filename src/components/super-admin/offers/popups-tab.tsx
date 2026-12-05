@@ -2,20 +2,21 @@
 
 import { useState } from "react";
 import { toast } from "sonner";
-import { Check, Eye, ImagePlus, Loader2, LogOut, MousePointerClick, Pencil, Plus, Sparkles, Trash2, X } from "lucide-react";
+import { Check, Eye, ImagePlus, Loader2, LogOut, Megaphone, MousePointerClick, Pencil, Plus, Sparkles, Trash2, X } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { ConfirmationDialog } from "@/components/ui/confirmation-dialog";
 import { OfferModal } from "@/components/marketing/offer-popups";
+import { OfferBannerStrip } from "@/components/marketing/offer-banner";
 import { api } from "@/lib/campaigns/api";
 import { AdminModal, Field, fmtDate, fromLocalInput, inputCls, Pill, selectCls, toLocalInput, useAdminApi } from "./shared";
 import type { PromoRow } from "./promo-tab";
 
 export interface OfferRow {
   id: string;
-  kind: "welcome" | "exit_intent";
+  kind: "welcome" | "exit_intent" | "banner";
   title: string;
   body: string | null;
   imageUrl: string | null;
@@ -35,6 +36,7 @@ export interface OfferRow {
 }
 
 const KIND = {
+  banner: { label: "Offer banner", hint: "A strip above the home page hero with your offer and promo code.", icon: Megaphone },
   welcome: { label: "Welcome pop-up", hint: "Opens a few seconds after a visitor lands on the home page.", icon: Sparkles },
   exit_intent: { label: "Exit pop-up", hint: "Opens when a visitor is about to leave the home page.", icon: LogOut },
 } as const;
@@ -60,7 +62,7 @@ export function PopupsTab() {
     setBusy(o.id);
     try {
       await api(`/api/super-admin/offers/${o.id}`, { method: "PATCH", json: { isActive: !o.isActive } });
-      toast.success(o.isActive ? "Pop-up turned off." : "Pop-up is live. Any other pop-up of the same type was turned off.");
+      toast.success(o.isActive ? "Turned off." : "Live now. Any other offer of the same type was turned off.");
       await reload();
     } catch (e) {
       toast.error((e as Error).message);
@@ -72,7 +74,7 @@ export function PopupsTab() {
   return (
     <div className="space-y-4">
       {error && <p className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-[12px] text-destructive">{error}</p>}
-      {(["welcome", "exit_intent"] as const).map((kind) => {
+      {(["banner", "welcome", "exit_intent"] as const).map((kind) => {
         const K = KIND[kind];
         const rows = (data ?? []).filter((o) => o.kind === kind);
         return (
@@ -133,7 +135,11 @@ export function PopupsTab() {
       {editing && <OfferForm initial={"id" in editing ? editing : null} kind={editing.kind} promos={promos.data ?? []} onClose={() => setEditing(null)} onSaved={async () => { setEditing(null); await reload(); }} />}
       {preview && (
         <div className="fixed inset-0 z-[310]">
-          <OfferModal preview offer={{ ...preview, promoCode: preview.promoCode?.code ?? null }} onClose={() => setPreview(null)} />
+          {preview.kind === "banner" ? (
+            <BannerPreview onClose={() => setPreview(null)}><OfferBannerStrip preview offer={{ ...preview, promoCode: preview.promoCode?.code ?? null }} onClose={() => setPreview(null)} /></BannerPreview>
+          ) : (
+            <OfferModal preview offer={{ ...preview, promoCode: preview.promoCode?.code ?? null }} onClose={() => setPreview(null)} />
+          )}
         </div>
       )}
       <ConfirmationDialog
@@ -163,7 +169,7 @@ export function PopupsTab() {
 
 function OfferForm({ initial, kind, promos, onClose, onSaved }: { initial: OfferRow | null; kind: OfferRow["kind"]; promos: PromoRow[]; onClose: () => void; onSaved: () => Promise<void> }) {
   const [f, setF] = useState({
-    title: initial?.title ?? (kind === "welcome" ? "Get 20% off your first month" : "Leaving already? Here's 20% off"),
+    title: initial?.title ?? (kind === "banner" ? "Launch offer: 20% off your first month" : kind === "welcome" ? "Get 20% off your first month" : "Leaving already? Here's 20% off"),
     body: initial?.body ?? "",
     imageUrl: initial?.imageUrl ?? null as string | null,
     ctaLabel: initial?.ctaLabel ?? "Claim offer",
@@ -209,7 +215,7 @@ function OfferForm({ initial, kind, promos, onClose, onSaved }: { initial: Offer
       };
       if (initial) await api(`/api/super-admin/offers/${initial.id}`, { method: "PUT", json });
       else await api("/api/super-admin/offers", { method: "POST", json });
-      toast.success(f.isActive ? "Saved. The pop-up is live on the home page." : "Saved.");
+      toast.success(f.isActive ? `Saved. The ${kind === "banner" ? "banner" : "pop-up"} is live on the home page.` : "Saved.");
       await onSaved();
     } catch (e) {
       toast.error((e as Error).message);
@@ -235,8 +241,8 @@ function OfferForm({ initial, kind, promos, onClose, onSaved }: { initial: Offer
     >
       <div className="grid gap-3 sm:grid-cols-2">
         <Field label="Headline" className="sm:col-span-2"><Input className={inputCls} value={f.title} onChange={set("title")} maxLength={160} autoFocus /></Field>
-        <Field label="Message" className="sm:col-span-2"><Textarea rows={3} className="text-[13px] md:text-[13px]" value={f.body} onChange={set("body")} maxLength={1000} placeholder="Start automating WhatsApp today. Offer valid till Sunday." /></Field>
-        <div className="space-y-1 sm:col-span-2">
+        <Field label="Message" className="sm:col-span-2" hint={kind === "banner" ? "Keep it short. The banner is one line on desktop." : undefined}><Textarea rows={kind === "banner" ? 2 : 3} className="text-[13px] md:text-[13px]" value={f.body} onChange={set("body")} maxLength={1000} placeholder="Start automating WhatsApp today. Offer valid till Sunday." /></Field>
+        {kind !== "banner" && <div className="space-y-1 sm:col-span-2">
           <span className="text-[12px] font-medium">Image</span>
           <div className="flex items-center gap-3 rounded-lg border border-dashed border-border p-2.5">
             {f.imageUrl ? (
@@ -252,7 +258,7 @@ function OfferForm({ initial, kind, promos, onClose, onSaved }: { initial: Offer
             </label>
             {f.imageUrl && <Button type="button" size="sm" variant="ghost" className="h-7 text-xs text-destructive hover:text-destructive" onClick={() => setF({ ...f, imageUrl: null })}>Remove</Button>}
           </div>
-        </div>
+        </div>}
         <Field label="Button text"><Input className={inputCls} value={f.ctaLabel} onChange={set("ctaLabel")} maxLength={60} /></Field>
         <Field label="Button link" hint="A page here (like /signup or /pricing) or an https link."><Input className={inputCls} value={f.ctaUrl} onChange={set("ctaUrl")} maxLength={500} /></Field>
         <Field label="Promo code to show" hint={promo ? `${promo.label}. Linking to /signup applies it automatically.` : "Optional. Visitors can copy it with one tap."}>
@@ -261,7 +267,7 @@ function OfferForm({ initial, kind, promos, onClose, onSaved }: { initial: Offer
             {promos.map((p) => <option key={p.id} value={p.id} disabled={p.state !== "active" && p.id !== f.promoCodeId}>{p.code} · {p.label}{p.state !== "active" ? ` (${p.state.replace("_", " ")})` : ""}</option>)}
           </select>
         </Field>
-        <Field label="How often">
+        <Field label="How often" hint={kind === "banner" ? "When to show it again after a visitor closes it." : undefined}>
           <select className={selectCls} value={f.frequency} onChange={set("frequency")}>
             {Object.entries(FREQ).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
           </select>
@@ -271,11 +277,24 @@ function OfferForm({ initial, kind, promos, onClose, onSaved }: { initial: Offer
         <Field label="Ends" hint="Leave empty to run until turned off."><Input type="datetime-local" className={inputCls} value={f.endsAt} onChange={set("endsAt")} /></Field>
       </div>
 
-      {showPreview && (
+      {showPreview && kind === "banner" && (
+        <BannerPreview onClose={() => setShowPreview(false)}><OfferBannerStrip preview offer={{ id: "preview", kind, title: f.title, body: f.body || null, ctaLabel: f.ctaLabel || null, ctaUrl: f.ctaUrl || null, promoCode: promo?.code ?? null }} onClose={() => setShowPreview(false)} /></BannerPreview>
+      )}
+      {showPreview && kind !== "banner" && (
         <div className="fixed inset-0 z-[310]">
           <OfferModal preview offer={{ id: "preview", kind, title: f.title, body: f.body || null, imageUrl: f.imageUrl, ctaLabel: f.ctaLabel || null, ctaUrl: f.ctaUrl || null, promoCode: promo?.code ?? null }} onClose={() => setShowPreview(false)} />
         </div>
       )}
     </AdminModal>
+  );
+}
+
+/** Shows the banner strip over a dimmed page, the way it sits above the home page hero. */
+function BannerPreview({ children, onClose }: { children: React.ReactNode; onClose: () => void }) {
+  return (
+    <div className="fixed inset-0 z-[310] flex flex-col bg-black/60 backdrop-blur-sm" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      {children}
+      <div className="pointer-events-none mx-auto mt-6 rounded-lg bg-white/10 px-3 py-1.5 text-[11px] text-white/80">Preview. Click anywhere outside the banner to close.</div>
+    </div>
   );
 }

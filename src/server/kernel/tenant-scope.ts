@@ -113,6 +113,7 @@ export const TENANT_SCOPES: Readonly<Record<ModelName, TenantScope>> = {
   ReviewBusiness: direct(),
   ReviewCampaign: direct(),
   ReviewQRCode: direct(),
+  AllInOneQRCode: direct(),
   ReviewCustomerApproval: direct(),
   ReviewAutomationJob: direct(),
   ReviewAutomationLog: direct(),

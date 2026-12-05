@@ -19,7 +19,7 @@ const optText = (max: number) => z.string().trim().max(max).nullish().transform(
 
 // ── offers ───────────────────────────────────────────────────────────
 
-export const OFFER_KINDS = ['welcome', 'exit_intent'] as const;
+export const OFFER_KINDS = ['welcome', 'exit_intent', 'banner'] as const;
 
 export const offerSchema = z
   .object({
@@ -88,7 +88,7 @@ export async function deleteOffer(id: string) {
   return { deleted: true };
 }
 
-/** Live offers for the home page: one welcome and one exit-intent at most. */
+/** Live offers for the home page: one welcome pop-up, one exit pop-up and one top banner at most. */
 export async function publicOffers(now = new Date()) {
   const rows = await systemDb.marketingOffer.findMany({
     where: { isActive: true, AND: [{ OR: [{ startsAt: null }, { startsAt: { lte: now } }] }, { OR: [{ endsAt: null }, { endsAt: { gte: now } }] }] },
@@ -113,7 +113,7 @@ export async function publicOffers(now = new Date()) {
           version: r.updatedAt.getTime(),
         }
       : null;
-  return { welcome: shape(pick('welcome')), exitIntent: shape(pick('exit_intent')) };
+  return { welcome: shape(pick('welcome')), exitIntent: shape(pick('exit_intent')), banner: shape(pick('banner')) };
 }
 
 export const offerEventSchema = z.object({ type: z.enum(['view', 'click', 'dismiss']) });

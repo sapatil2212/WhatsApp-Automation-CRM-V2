@@ -1579,9 +1579,37 @@ model ReviewBusiness {
   events     ReviewEngagementEvent[]
   aiRequests ReviewAIRequest[]
   approvals  ReviewCustomerApproval[]
+  allInOneQrCodes AllInOneQRCode[]
 
   @@index([tenantId, deletedAt])
   @@index([tenantId, status])
+}
+
+/// One QR code that opens a landing page with appointment booking, the Google
+/// review flow and social links. Separate from ReviewQRCode, which stays a
+/// review-only code; this one only links to the existing booking and review pages.
+model AllInOneQRCode {
+  id          String         @id @default(uuid())
+  tenantId    String
+  businessId  String
+  business    ReviewBusiness @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  label       String         @db.VarChar(160)
+  token       String         @unique @db.VarChar(40)
+  showBooking Boolean        @default(true)
+  showReview  Boolean        @default(true)
+  showSocial  Boolean        @default(true)
+  fgColor     String         @default("#0f172a") @db.VarChar(9)
+  bgColor     String         @default("#ffffff") @db.VarChar(9)
+  includeLogo Boolean        @default(false)
+  scanCount   Int            @default(0)
+  lastScanAt  DateTime?
+  status      String         @default("active") @db.VarChar(20)
+  deletedAt   DateTime?
+  createdAt   DateTime       @default(now())
+  updatedAt   DateTime       @updatedAt
+
+  @@index([tenantId, deletedAt])
+  @@index([businessId])
 }
 
 model ReviewCampaign {

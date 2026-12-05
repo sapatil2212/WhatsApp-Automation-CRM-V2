@@ -3,16 +3,14 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { Eye, EyeOff, Loader2, Lock, Moon, ShieldCheck, Sun } from "lucide-react";
+import { Eye, EyeOff, Loader2, Lock, ShieldCheck } from "lucide-react";
 
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
-import { useTheme } from "@/hooks/use-theme";
 
 export default function SuperAdminLoginPage() {
   const router = useRouter();
-  const { mode, setMode } = useTheme();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPass, setShowPass] = useState(false);
@@ -84,14 +82,6 @@ export default function SuperAdminLoginPage() {
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img src="/images/logo/chatnexgen-logo.png" alt="ChatNexGen" className="hidden h-7 w-auto object-contain dark:block" />
         </Link>
-        <button
-          type="button"
-          onClick={() => setMode(mode === "light" ? "dark" : "light")}
-          aria-label={`Switch to ${mode === "light" ? "dark" : "light"} mode`}
-          className="flex size-8 items-center justify-center rounded-lg border border-border bg-card text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-        >
-          {mode === "light" ? <Moon className="size-3.5" /> : <Sun className="size-3.5" />}
-        </button>
       </div>
 
       <main className="flex flex-1 items-center justify-center px-5 py-10">

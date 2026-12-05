@@ -47,7 +47,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   // Use static default initial values during server rendering & initial hydration
   // to guarantee 100% server-client HTML consistency and prevent hydration crashes.
   const [theme, setThemeState] = useState<ThemeId>(DEFAULT_THEME);
-  const [mode, setModeState] = useState<ThemeMode>("dark");
+  const mode: ThemeMode = "light";
 
   // Read saved client settings and synchronize state safely after hydration completes
   useEffect(() => {
@@ -63,28 +63,10 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
         }
       }
 
-      const savedMode = localStorage.getItem(MODE_STORAGE_KEY) as ThemeMode;
-      if (savedMode === "light" || savedMode === "dark") {
-        setModeState(savedMode);
-        document.documentElement.setAttribute("data-mtheme", savedMode);
-        if (savedMode === "light") {
-          document.documentElement.classList.remove("dark");
-        } else {
-          document.documentElement.classList.add("dark");
-        }
-      } else {
-        const fromAttr = document.documentElement.getAttribute("data-mtheme") as ThemeMode;
-        if (fromAttr === "light" || fromAttr === "dark") {
-          setModeState(fromAttr);
-          if (fromAttr === "light") {
-            document.documentElement.classList.remove("dark");
-          } else {
-            document.documentElement.classList.add("dark");
-          }
-        } else {
-          document.documentElement.classList.add("dark");
-        }
-      }
+      // Light-only: clear any saved dark preference.
+      localStorage.removeItem(MODE_STORAGE_KEY);
+      document.documentElement.setAttribute("data-mtheme", "light");
+      document.documentElement.classList.remove("dark");
     } catch {
       // Handle sandboxed/private browsing environments
     }
@@ -102,24 +84,12 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  // Dark mode was removed; kept so existing callers compile.
   const setMode = useCallback((next: ThemeMode) => {
-    setModeState(next);
-    if (typeof document !== "undefined") {
-      document.documentElement.setAttribute("data-mtheme", next);
-      if (next === "light") {
-        document.documentElement.classList.remove("dark");
-      } else {
-        document.documentElement.classList.add("dark");
-      }
-    }
-    try {
-      localStorage.setItem(MODE_STORAGE_KEY, next);
-    } catch {
-      // ignore
-    }
+    void next;
   }, []);
 
-  // Sync theme and mode from other tabs
+  // Sync accent theme from other tabs
   useEffect(() => {
     function onStorage(e: StorageEvent) {
       if (e.key === STORAGE_KEY) {
@@ -128,21 +98,10 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
           document.documentElement.dataset.theme = e.newValue;
         }
       }
-      if (e.key === MODE_STORAGE_KEY) {
-        if ((e.newValue === "light" || e.newValue === "dark") && e.newValue !== mode) {
-          setModeState(e.newValue);
-          document.documentElement.setAttribute("data-mtheme", e.newValue);
-          if (e.newValue === "light") {
-            document.documentElement.classList.remove("dark");
-          } else {
-            document.documentElement.classList.add("dark");
-          }
-        }
-      }
     }
     window.addEventListener("storage", onStorage);
     return () => window.removeEventListener("storage", onStorage);
-  }, [theme, mode]);
+  }, [theme]);
 
   return (
     <ThemeContext.Provider value={{ theme, setTheme, mode, setMode }}>
@@ -158,7 +117,7 @@ export function useTheme(): ThemeContextValue {
     return {
       theme: DEFAULT_THEME,
       setTheme: () => {},
-      mode: "dark",
+      mode: "light",
       setMode: () => {},
     };
   }

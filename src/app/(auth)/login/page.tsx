@@ -143,7 +143,7 @@ function LoginPageInner() {
             <AuthNotice tone="error">
               {error}
               {expired && (
-                <button type="button" onClick={() => setShowRenewal(true)} className="mt-2 flex h-8 w-full items-center justify-center gap-1.5 rounded-md bg-emerald-500 text-[12px] font-semibold !text-white hover:bg-emerald-400">
+                <button type="button" onClick={() => setShowRenewal(true)} className="mt-2 flex h-8 w-full items-center justify-center gap-1.5 rounded-md bg-emerald-600 text-[12px] font-semibold !text-white hover:bg-emerald-700">
                   <CreditCard className="size-3.5" /> Renew subscription
                 </button>
               )}

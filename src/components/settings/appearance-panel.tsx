@@ -1,15 +1,11 @@
 "use client";
 
-import { Check, Moon, Sun } from "lucide-react";
+import { Check } from "lucide-react";
 
 import { useTheme } from "@/hooks/use-theme";
 import { THEMES, type ThemeId } from "@/lib/themes";
 import { cn } from "@/lib/utils";
 
-const MODES = [
-  { id: "light" as const, label: "Light", desc: "Bright, high-contrast", icon: Sun, iconCls: "bg-amber-500/10 text-amber-600" },
-  { id: "dark" as const, label: "Dark", desc: "Easy on the eyes at night", icon: Moon, iconCls: "bg-indigo-500/10 text-indigo-500 dark:text-indigo-300" },
-];
 
 function ActiveBadge() {
   return (
@@ -19,37 +15,11 @@ function ActiveBadge() {
   );
 }
 
-/** Theme mode and accent colour. Both are saved to this device. */
+/** Accent colour, saved to this device. The app is light-only. */
 export function AppearancePanel() {
-  const { theme, setTheme, mode, setMode } = useTheme();
+  const { theme, setTheme } = useTheme();
   return (
     <div className="space-y-4">
-      <section className="rounded-xl border border-border/70 bg-card p-4">
-        <h3 className="text-sm font-semibold">Theme</h3>
-        <p className="mb-3 text-xs text-muted-foreground">Light or dark dashboard. Saved to this device.</p>
-        <div className="grid max-w-xl grid-cols-2 gap-2.5">
-          {MODES.map((m) => {
-            const on = mode === m.id;
-            return (
-              <button
-                key={m.id}
-                type="button"
-                onClick={() => setMode(m.id)}
-                aria-pressed={on}
-                className={cn("flex items-center gap-3 rounded-lg border p-3 text-left transition-colors", on ? "border-primary/60 bg-primary/5 ring-1 ring-primary/30" : "border-border/70 hover:bg-muted/40")}
-              >
-                <span className={cn("flex size-8 shrink-0 items-center justify-center rounded-lg", m.iconCls)}><m.icon className="size-4" /></span>
-                <span className="min-w-0 flex-1">
-                  <span className="block text-[13px] font-semibold">{m.label}</span>
-                  <span className="block truncate text-[11px] text-muted-foreground">{m.desc}</span>
-                </span>
-                {on && <ActiveBadge />}
-              </button>
-            );
-          })}
-        </div>
-      </section>
-
       <section className="rounded-xl border border-border/70 bg-card p-4">
         <h3 className="text-sm font-semibold">Accent colour</h3>
         <p className="mb-3 text-xs text-muted-foreground">Used for buttons, links, active items and badges. Saved to this device.</p>

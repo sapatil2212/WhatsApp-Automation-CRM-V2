@@ -1,6 +1,17 @@
 import type { Metadata } from "next";
 
-export const SITE_URL = (process.env.NEXT_PUBLIC_SITE_URL || "https://chatnexgen.online").replace(/\/$/, "");
+const PRODUCTION_URL = "https://chatnexgen.online";
+/**
+ * Public site URL for canonical links and share previews. A placeholder or
+ * local value in NEXT_PUBLIC_SITE_URL (crm.example.com, localhost) would break
+ * WhatsApp/Facebook link previews, so those fall back to the production domain.
+ */
+function resolveSiteUrl(): string {
+  const raw = (process.env.NEXT_PUBLIC_SITE_URL || "").trim().replace(/\/+$/, "");
+  if (!/^https:\/\//i.test(raw) || /example\.(com|org|net)|localhost|127\.0\.0\.1/i.test(raw)) return PRODUCTION_URL;
+  return raw;
+}
+export const SITE_URL = resolveSiteUrl();
 export const SITE_NAME = "ChatNexGen";
 export const DEFAULT_TITLE = "#1 WhatsApp Marketing Software | WhatsApp Automation Tool to Send Personalized Messages";
 export const DEFAULT_DESCRIPTION =

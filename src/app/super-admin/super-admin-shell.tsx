@@ -3,10 +3,9 @@
 import { useEffect, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import Link from "next/link";
-import { BarChart2, FileText, Gift, Loader2, LogOut, Menu, Moon, Plug, Settings, ShieldCheck, Sun, UserPlus, Users, X } from "lucide-react";
+import { BarChart2, FileText, Gift, Loader2, LogOut, Menu, Plug, Settings, ShieldCheck, UserPlus, Users, X } from "lucide-react";
 
 import { cn } from "@/lib/utils";
-import { useTheme } from "@/hooks/use-theme";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 
 const NAV = [
@@ -126,7 +125,6 @@ function Sidebar({ open, onClose, pending, onSignOut }: { open: boolean; onClose
 export function SuperAdminShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
-  const { mode, setMode } = useTheme();
   const isLogin = pathname === "/super-admin/login";
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [admin, setAdmin] = useState<string | null>(null);
@@ -166,14 +164,12 @@ export function SuperAdminShell({ children }: { children: React.ReactNode }) {
     );
   }
 
-  return <ShellFrame admin={admin} mode={mode} setMode={setMode} sidebarOpen={sidebarOpen} setSidebarOpen={setSidebarOpen} onSignOut={signOut} pathname={pathname}>{children}</ShellFrame>;
+  return <ShellFrame admin={admin} sidebarOpen={sidebarOpen} setSidebarOpen={setSidebarOpen} onSignOut={signOut} pathname={pathname}>{children}</ShellFrame>;
 }
 
-function ShellFrame({ children, admin, mode, setMode, sidebarOpen, setSidebarOpen, onSignOut, pathname }: {
+function ShellFrame({ children, admin, sidebarOpen, setSidebarOpen, onSignOut, pathname }: {
   children: React.ReactNode;
   admin: string | null;
-  mode: string;
-  setMode: (m: "light" | "dark") => void;
   sidebarOpen: boolean;
   setSidebarOpen: (v: boolean) => void;
   onSignOut: () => void;
@@ -200,14 +196,6 @@ function ShellFrame({ children, admin, mode, setMode, sidebarOpen, setSidebarOpe
             <h1 className="truncate text-sm font-semibold sm:text-base">{title}</h1>
           </div>
           <div className="flex items-center gap-2.5">
-            <button
-              type="button"
-              onClick={() => setMode(mode === "light" ? "dark" : "light")}
-              aria-label={`Switch to ${mode === "light" ? "dark" : "light"} mode`}
-              className="flex size-8 items-center justify-center rounded-lg border border-border bg-card text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-            >
-              {mode === "light" ? <Moon className="size-4" /> : <Sun className="size-4" />}
-            </button>
             <DropdownMenu>
               <DropdownMenuTrigger className="flex items-center gap-2 rounded-lg px-1.5 py-1 transition-colors hover:bg-accent focus:outline-none sm:pr-2.5" aria-label="Open account menu">
                 <span className="flex size-7 items-center justify-center rounded-full bg-primary/15 text-[11px] font-semibold text-primary">{initial}</span>

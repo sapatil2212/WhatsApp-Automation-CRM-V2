@@ -15,7 +15,6 @@ import {
   Zap,
   type LucideIcon,
 } from "lucide-react";
-import { BookDemoTrigger } from "./book-demo-trigger";
 
 const HERO = {
   eyebrow: "Tired of repetitive messages & missed leads?",
@@ -125,14 +124,11 @@ export function InteractiveHero() {
             <div className="mt-5 flex flex-col gap-2.5 sm:flex-row sm:items-center">
               <Link
                 href="/login"
-                className="group inline-flex items-center justify-center gap-2 rounded-lg bg-[#00DF82] px-5 py-2.5 text-xs font-semibold !text-white shadow-[0_6px_24px_rgba(0,223,130,0.25)] transition-all duration-300 ease-out hover:-translate-y-px hover:bg-[#00c673]"
+                className="group inline-flex items-center justify-center gap-2 rounded-lg bg-[#00C975] px-5 py-2.5 text-xs font-semibold !text-white shadow-[0_6px_24px_rgba(0,201,117,0.3)] transition-all duration-300 ease-out hover:-translate-y-px hover:bg-[#00B368]"
               >
                 Get Started
                 <ArrowRight className="size-4 transition-transform duration-300 ease-out group-hover:translate-x-1" />
               </Link>
-              <BookDemoTrigger className="inline-flex items-center justify-center rounded-lg border border-[var(--m-border-secondary)] bg-[var(--m-bg-primary)]/60 px-5 py-2.5 text-xs font-semibold text-[var(--m-text-secondary)] transition-all duration-300 ease-out hover:-translate-y-px hover:border-emerald-500/50 hover:text-emerald-500">
-                Book a Live Demo
-              </BookDemoTrigger>
             </div>
 
             <div className="mt-5 flex flex-wrap items-center gap-x-5 gap-y-1.5 text-[10px] font-medium sm:text-[11px]">

@@ -3,11 +3,10 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useAuth } from "@/hooks/use-auth";
-import { useTheme } from "@/hooks/use-theme";
 import { getBusinessSegment } from "@/lib/business/terminology";
 import { GlobalSearch } from "@/components/layout/global-search";
 import { NotificationBell } from "@/components/layout/notification-bell";
-import { LogOut, Menu, Settings as SettingsIcon, User, Sun, Moon } from "lucide-react";
+import { LogOut, Menu, Settings as SettingsIcon, User } from "lucide-react";
 import {
   Avatar,
   AvatarFallback,
@@ -63,7 +62,6 @@ interface HeaderProps {
 export function Header({ onOpenSidebar }: HeaderProps) {
   const pathname = usePathname();
   const { profile, signOut } = useAuth();
-  const { mode, setMode } = useTheme();
   const title = getPageTitle(pathname);
   const segment = getBusinessSegment(profile?.business_type);
 
@@ -95,20 +93,6 @@ export function Header({ onOpenSidebar }: HeaderProps) {
 
       <div className="flex items-center gap-2.5">
         <NotificationBell />
-        {/* Sun / Moon Toggle */}
-        <button
-          type="button"
-          onClick={() => setMode(mode === "light" ? "dark" : "light")}
-          aria-label={`Switch to ${mode === "light" ? "dark" : "light"} mode`}
-          className="flex h-8 w-8 items-center justify-center rounded-lg border border-border bg-card text-muted-foreground transition-all hover:bg-accent hover:text-foreground"
-        >
-          {mode === "light" ? (
-            <Moon className="h-4 w-4 transition-transform duration-300 hover:rotate-12" />
-          ) : (
-            <Sun className="h-4 w-4 transition-transform duration-300 hover:rotate-45" />
-          )}
-        </button>
-
         <DropdownMenu>
           <DropdownMenuTrigger
             className="flex items-center gap-2 rounded-lg px-1.5 py-1 transition-colors hover:bg-accent focus:bg-accent focus:outline-none data-[state=open]:bg-accent sm:gap-2.5 sm:pl-1.5 sm:pr-2.5"

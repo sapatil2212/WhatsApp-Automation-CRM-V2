@@ -344,6 +344,7 @@ html[data-theme="rose"] {
  * ============================================================ */
 
 :root, [data-mtheme="dark"] {
+  --m-bg-mint: #020617;
   --m-bg-primary: #020617;        /* slate-950 */
   --m-bg-secondary: #0f172a;      /* slate-900 */
   --m-bg-tertiary: #1e293b;       /* slate-800 */
@@ -378,6 +379,8 @@ html[data-theme="rose"] {
 }
 
 [data-mtheme="light"] {
+  /* Soft mint band; matches the background baked into /images/appointment-booking.webp */
+  --m-bg-mint: #f9fcf8;
   --m-bg-primary: #f8fafc;        /* slate-50 */
   --m-bg-secondary: #ffffff;
   --m-bg-tertiary: #f1f5f9;       /* slate-100 */

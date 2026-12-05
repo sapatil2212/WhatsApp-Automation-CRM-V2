@@ -3,12 +3,12 @@
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useState } from 'react';
-import { BarChart3, Building2, ChevronDown, LayoutDashboard, QrCode, Star } from 'lucide-react';
+import { BarChart3, Building2, ChevronDown, LayoutDashboard, LayoutGrid, QrCode, Star } from 'lucide-react';
 
 import { isReviewTabActive, REVIEW_TABS } from '@/components/reviews/shared';
 import { cn } from '@/lib/utils';
 
-const ICONS = [LayoutDashboard, Building2, QrCode, BarChart3];
+const ICONS = [LayoutDashboard, Building2, QrCode, LayoutGrid, BarChart3];
 const ITEMS = REVIEW_TABS.map((t, i) => ({ ...t, icon: ICONS[i] }));
 
 /** Sidebar group for the Google Review module. Self-contained so the sidebar only renders it. */

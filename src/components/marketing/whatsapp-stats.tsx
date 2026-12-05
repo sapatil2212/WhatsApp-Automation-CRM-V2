@@ -113,16 +113,16 @@ export function WhatsAppStats() {
   }, []);
 
   return (
-    <section id="why-whatsapp" ref={sectionRef} className="relative py-16 sm:py-20 px-8 sm:px-20 lg:px-32">
+    <section id="why-whatsapp" ref={sectionRef} className="relative bg-[var(--m-bg-mint)] py-16 sm:py-20 px-8 sm:px-20 lg:px-32">
       <div className="mx-auto max-w-[1360px]">
         <div className="grid items-start gap-6 md:grid-cols-12 md:gap-8">
           <div className="flex flex-col md:col-span-6">
             <p className="text-xs font-semibold uppercase tracking-[0.16em] text-emerald-500">
               Why marketers choose WhatsApp
             </p>
-            <h2 className="mt-3 text-2xl font-semibold leading-[1.12] tracking-tight text-[var(--m-text-heading)] sm:text-3xl md:text-4xl lg:text-5xl">
-              The channel your customers <br className="hidden sm:inline" />
-              already open
+            <h2 className="mt-3 text-2xl font-semibold leading-[1.12] tracking-tight text-[var(--m-text-heading)] sm:text-3xl md:text-[clamp(1.25rem,2.6vw,3rem)]">
+              <span className="sm:whitespace-nowrap">The channel your customers</span>{" "}
+              <span className="sm:whitespace-nowrap">already open</span>
             </h2>
           </div>
 

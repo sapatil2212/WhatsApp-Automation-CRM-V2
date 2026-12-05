@@ -4,9 +4,9 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { Check, Copy, Gift, X } from "lucide-react";
 
-interface Offer {
+export interface Offer {
   id: string;
-  kind: "welcome" | "exit_intent";
+  kind: "welcome" | "exit_intent" | "banner";
   title: string;
   body: string | null;
   imageUrl: string | null;
@@ -21,7 +21,7 @@ interface Offer {
 const WINDOW_MS = { session: 0, day: 86_400_000, week: 7 * 86_400_000, always: 0 } as const;
 
 /** Whether this visitor may see the offer again (per offer and per version, so an edited offer shows again). */
-function allowed(o: Offer): boolean {
+export function allowed(o: Offer): boolean {
   if (o.frequency === "always") return true;
   const key = `cnx.offer.${o.id}.${o.version}`;
   try {
@@ -33,7 +33,7 @@ function allowed(o: Offer): boolean {
   }
 }
 
-function remember(o: Offer) {
+export function remember(o: Offer) {
   const key = `cnx.offer.${o.id}.${o.version}`;
   try {
     if (o.frequency === "session") sessionStorage.setItem(key, "1");
@@ -43,14 +43,25 @@ function remember(o: Offer) {
   }
 }
 
-const track = (id: string, type: "view" | "click" | "dismiss") =>
+export const track = (id: string, type: "view" | "click" | "dismiss") =>
   void fetch(`/api/public/offers/${id}/event`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ type }), keepalive: true }).catch(() => undefined);
 
 /** CTA target, with the promo code attached when it points at signup. */
-function ctaHref(o: Offer): string {
+export function ctaHref(o: Offer): string {
   const url = o.ctaUrl || "/signup";
   if (!o.promoCode || !url.startsWith("/signup")) return url;
   return `${url}${url.includes("?") ? "&" : "?"}promo=${encodeURIComponent(o.promoCode)}`;
+}
+
+type PublicOffers = { welcome: Offer | null; exitIntent: Offer | null; banner: Offer | null };
+let offersRequest: Promise<PublicOffers | null> | null = null;
+/** One request per page load, shared by the pop-ups and the top banner. */
+export function loadPublicOffers(): Promise<PublicOffers | null> {
+  offersRequest ??= fetch("/api/public/offers", { cache: "no-store" })
+    .then((r) => (r.ok ? r.json() : null))
+    .then((b) => (b?.data as PublicOffers) ?? null)
+    .catch(() => null);
+  return offersRequest;
 }
 
 /**
@@ -61,17 +72,14 @@ function ctaHref(o: Offer): string {
  * Only one pop-up is shown per visit, and each respects its frequency.
  */
 export function OfferPopups() {
-  const [offers, setOffers] = useState<{ welcome: Offer | null; exitIntent: Offer | null } | null>(null);
+  const [offers, setOffers] = useState<PublicOffers | null>(null);
   const [open, setOpen] = useState<Offer | null>(null);
   const shownThisVisit = useRef(false);
   const clicked = useRef(false);
 
   useEffect(() => {
     let live = true;
-    fetch("/api/public/offers", { cache: "no-store" })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((b) => live && b?.data && setOffers(b.data))
-      .catch(() => undefined);
+    void loadPublicOffers().then((d) => live && d && setOffers(d));
     return () => {
       live = false;
     };
@@ -214,7 +222,7 @@ export function OfferModal({ offer, onClose: onClosed, onCta, preview }: { offer
               onCta?.();
               if (!external) onClose();
             }}
-            className="flex h-11 w-full items-center justify-center rounded-xl bg-[#00DF82] text-sm font-semibold !text-white shadow-[0_6px_24px_rgba(0,223,130,0.25)] transition-colors hover:bg-[#00c673]"
+            className="flex h-11 w-full items-center justify-center rounded-xl bg-[#00C975] text-sm font-semibold !text-white shadow-[0_6px_24px_rgba(0,201,117,0.3)] transition-colors hover:bg-[#00B368]"
           >
             {offer.ctaLabel || "Claim offer"}
           </Link>}
