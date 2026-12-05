@@ -609,6 +609,17 @@ const T = {
     en: (doc: string, d: string) => `Sorry, ${doc} isn't available on ${d}.`,
     hi: (doc: string, d: string) => `Maaf kijiye, ${doc} ${d} ko available nahi hain.`,
   },
+  /** The backend's reason for an empty day, in words (see availability.ts closedReason). */
+  noDateWhy: {
+    off: { en: (doc: string, d: string) => `Sorry, ${doc} doesn't consult on ${d}.`, hi: (doc: string, d: string) => `Maaf kijiye, ${doc} ${d} ko consult nahi karte.` },
+    full: { en: (doc: string, d: string) => `Sorry, ${doc} has no free slots left on ${d}.`, hi: (doc: string, d: string) => `Maaf kijiye, ${d} ko ${doc} ke saare slots bhar chuke hain.` },
+    leave: { en: (doc: string, d: string) => `Sorry, ${doc} is on leave on ${d}.`, hi: (doc: string, d: string) => `Maaf kijiye, ${d} ko ${doc} chhutti par hain.` },
+    clinic: { en: (_doc: string, d: string) => `Sorry, the clinic is closed on ${d}.`, hi: (_doc: string, d: string) => `Maaf kijiye, ${d} ko clinic band hai.` },
+  },
+  cantVerify: {
+    en: "Sorry, I couldn't verify the doctor's availability right now. Would you like me to help you check another date?",
+    hi: 'Maaf kijiye, abhi doctor ki availability check nahi ho paayi. Kya main kisi aur date ke liye check karun?',
+  },
   otherDate: { en: (next: string) => ` Could you pick another date? Next available: ${next}`, hi: (next: string) => ` Koi aur date bataiye. Agle available din: ${next}` },
   noneSoon: {
     en: (doc: string) => `Sorry, ${doc} has no free slots in the next 3 weeks. Would you like to see another doctor?`,
@@ -871,8 +882,31 @@ function chooser(s: WizardState, ctx: Ctx, greet = true): { field: Field; questi
   };
 }
 
-/** Decides what to ask next — or books — from everything known so far. */
+/** availability.ts reasons for a day without slots → what to tell the patient. */
+export function closedKind(reason: string | null | undefined): 'off' | 'full' | 'leave' | 'clinic' | null {
+  const r = (reason ?? '').toLowerCase();
+  if (/clinic is closed/.test(r)) return 'clinic';
+  if (/does not consult|not consult/.test(r)) return 'off';
+  if (/unavailable on this date|on leave/.test(r)) return 'leave';
+  if (/no slots remain|fully booked/.test(r)) return 'full';
+  return null;
+}
+
+/**
+ * Decides what to ask next — or books — from everything known so far.
+ * Doctor availability comes only from `data.availability` (the booking
+ * engine). When that check fails, the patient is told it could not be
+ * verified — never that the doctor is unavailable.
+ */
 async function respond(s: WizardState, ctx: Ctx, data: FlowData, opener: string, combined: boolean, skipped = false): Promise<FlowResult> {
+  try {
+    return await respondFrom(s, ctx, data, opener, combined, skipped);
+  } catch {
+    return { kind: 'reply', text: T.cantVerify[s.lang], state: { ...s, date: undefined, time: undefined, wantedTime: undefined, awaiting: 'date', options: [] } };
+  }
+}
+
+async function respondFrom(s: WizardState, ctx: Ctx, data: FlowData, opener: string, combined: boolean, skipped: boolean): Promise<FlowResult> {
   const L = s.lang;
   // After a lead-in ("No problem! …") a second "Okay Riya!" reads oddly.
   const fn = opener ? '' : firstName(s.name);
@@ -939,7 +973,11 @@ async function respond(s: WizardState, ctx: Ctx, data: FlowData, opener: string,
   const slots = day?.slots ?? [];
   if (!slots.length) {
     const next = await nextDates(data, s, 3);
-    const text = `${opener}${auto}${T.noDate[L](doc, dayLabel(s.date, data.today, L))}${next.length ? T.otherDate[L](next.map((d) => dayLabel(d, data.today, L)).join(', ')) : ` ${T.noneSoon[L](doc)}`}`;
+    // Say why, in the backend's own terms — never a guess.
+    const why = closedKind(day?.closedReason);
+    const label = dayLabel(s.date, data.today, L);
+    const said = why ? T.noDateWhy[why][L](doc, label) : T.noDate[L](doc, label);
+    const text = `${opener}${auto}${said}${next.length ? T.otherDate[L](next.map((d) => dayLabel(d, data.today, L)).join(', ')) : ` ${T.noneSoon[L](doc)}`}`;
     return { kind: 'reply', text, state: { ...s, date: undefined, awaiting: 'date', options: next } };
   }
 

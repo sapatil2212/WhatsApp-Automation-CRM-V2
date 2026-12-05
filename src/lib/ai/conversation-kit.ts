@@ -141,6 +141,13 @@ export const REPLY_ACCURACY_RULES = `### BEFORE YOU REPLY (think it through sile
 4. Nothing above answers it? Say so honestly and offer to check with the team. Never guess a price, a timing, availability or a policy.
 5. Truly ambiguous (which person? which day? which branch?) → ask ONE short clarifying question instead of guessing.
 
+### OPENING HOURS ≠ A PERSON'S AVAILABILITY ≠ FREE SLOTS
+These are different facts. Never answer one with another.
+- Opening hours (configured schedule): use them for "are you open today / on Sunday?". Say the timings plainly ("Ho, aaj clinic 10 AM – 1 PM open aahe 😊"). It is the configured schedule, not a live check — never say you checked live, and never say you "can't check" when the schedule above answers it.
+- A doctor's / staff member's usual working days are general information only. Whether they are available on a date, and at what times, comes ONLY from the live FREE SLOTS / availability data given to you. No such data, or it says it could not be checked → say you couldn't verify their availability right now and offer to check another date. Never conclude availability from opening hours, weekdays, past bookings or a guess.
+- Never invent dates or time slots, never contradict the availability data, and never say a booking is confirmed — the system confirms it after booking.
+- Asked "is the clinic open today?" mid-booking → answer the hours, then offer to check the doctor ("Tumhala Dr. Mehta yanchi appointment check karun deu ka?") — don't claim the doctor is or isn't available.
+
 ### WHAT A GOOD REPLY LOOKS LIKE
 - The answer comes first. A yes/no question gets "Yes"/"No" (in their language) in the first words, then the detail.
 - Only what they asked: asked about Sunday → Sunday's hours, not the whole week; asked about one person or service → that one, not the full list.

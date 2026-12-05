@@ -4,8 +4,6 @@ import { sendTextMessage } from '@/lib/whatsapp/meta-api'
 import {
   getCachedClinicContext,
   setCachedClinicContext,
-  getCachedAppointments,
-  setCachedAppointments,
   invalidateAppointmentsCache,
 } from '@/lib/healthcare/clinic-cache'
 import { tryFastPath } from '@/lib/healthcare/fast-path-responder'
@@ -35,6 +33,7 @@ import { availabilityQuerySchema, bookAppointmentBodySchema, rescheduleAppointme
 import { newAppointmentRef } from '@/server/services/public-booking.service'
 import { CLINIC_TIME_ZONE } from '@/server/services/appointment.service'
 import { todayIn } from '@/server/services/availability'
+import { addDaysIso, clinicDayStatus } from '@/lib/healthcare/today-status'
 import { appointmentsChanged } from '@/server/services/appointment-board.service'
 import {
   advance as advanceBookingFlow,
@@ -286,23 +285,6 @@ function getWeekdayName(dateStr: string): string {
   const [y, m, d] = dateStr.split('-').map(Number)
   const dateObj = new Date(y, m - 1, d)
   return WEEKDAYS[dateObj.getDay()]
-}
-
-function getLocalDateString(d: Date): string {
-  const yyyy = d.getFullYear()
-  const mm = String(d.getMonth() + 1).padStart(2, '0')
-  const dd = String(d.getDate()).padStart(2, '0')
-  return `${yyyy}-${mm}-${dd}`
-}
-
-function getNext7Days(): Date[] {
-  const dates: Date[] = []
-  for (let i = 0; i < 7; i++) {
-    const d = new Date()
-    d.setDate(d.getDate() + i)
-    dates.push(d)
-  }
-  return dates
 }
 
 interface OpenAIResponse {
@@ -557,13 +539,7 @@ export async function processHealthcareAIMessage(options: {
   const now = new Date()
   const todayStr = todayIn(CLINIC_TIME_ZONE)
 
-  let upcomingAppointments = getCachedAppointments(clinic.id)
-  const [apptsLoaded, departments, patientAppointments] = await Promise.all([
-    upcomingAppointments !== null
-      ? Promise.resolve(null)
-      : db.appointment.findMany({
-          where: { clinicId: clinic.id, status: { not: 'cancelled' }, appointmentDate: { gte: new Date(todayStr) } },
-        }),
+  const [departments, patientAppointments] = await Promise.all([
     db.clinicDepartment
       .findMany({
         where: { clinicId: clinic.id, isActive: true },
@@ -580,10 +556,6 @@ export async function processHealthcareAIMessage(options: {
       })
       .catch(() => [] as any[]),
   ])
-  if (apptsLoaded) {
-    upcomingAppointments = apptsLoaded
-    setCachedAppointments(clinic.id, apptsLoaded)
-  }
 
   // ── Booking details already given earlier in the chat
   // Only this conversation's messages: a date or time from a booking weeks ago is not "already given".
@@ -619,7 +591,7 @@ export async function processHealthcareAIMessage(options: {
         .filter((e: any) => e?.date && e.date >= todayStr && !e.is_available)
         .map((e: any) => `${e.date}${e.reason ? ` (${e.reason})` : ''}`)
         .join(', ')
-      return `- ${formatDocName(d.doctorName)} — ${d.specialization || 'General'}${d.qualification ? `, ${d.qualification}` : ''}${d.experience ? `, ${d.experience} yrs exp` : ''}. Fee ₹${d.consultationFee || 0}. Days: ${d.availableDays?.join(', ') || 'not set'} ${d.availableStartTime || ''}-${d.availableEndTime || ''}.${leave ? ` On leave: ${leave}.` : ''}`
+      return `- ${formatDocName(d.doctorName)} — ${d.specialization || 'General'}${d.qualification ? `, ${d.qualification}` : ''}${d.experience ? `, ${d.experience} yrs exp` : ''}. Fee ₹${d.consultationFee || 0}. Usual days: ${d.availableDays?.join(', ') || 'not set'} ${d.availableStartTime || ''}-${d.availableEndTime || ''}.${leave ? ` On leave: ${leave}.` : ''}`
     })
     .join('\n')
 
@@ -646,25 +618,35 @@ export async function processHealthcareAIMessage(options: {
     .join('\n')
 
   // Free slots from the booking engine (honours leaves, closures, weekly
-  // slots and existing bookings); a local approximation if it is unavailable.
-  const next7Days = getNext7Days()
-  let freeSlotsContext = ''
-  try {
-    const svc = AppointmentService.create(db)
-    const blocks = await Promise.all(
-      (doctors || []).slice(0, 25).map(async (d) => {
-        const av = await svc.availability(availabilityQuerySchema.parse({ doctorId: d.id, days: 7 }))
-        const lines = av.days
-          .filter((day) => day.slots.length)
-          .map((day) => `  * ${day.weekday} ${day.date}: ${day.slots.slice(0, 12).join(', ')}${day.slots.length > 12 ? ` (+${day.slots.length - 12} more)` : ''}`)
-        return `- ${formatDocName(d.doctorName)}:\n${lines.join('\n') || '  * No free slots in the next 7 days.'}`
-      }),
-    )
-    freeSlotsContext = blocks.join('\n')
-  } catch (err) {
-    log.warn('availability engine unavailable, using fallback slot list', { err })
-    freeSlotsContext = localFreeSlots({ doctors, timings, clinic, upcomingAppointments: upcomingAppointments || [], days: next7Days, todayStr })
-  }
+  // slots and existing bookings). This is the ONLY source of doctor
+  // availability: when it cannot be read, the AI is told so and must say it
+  // couldn't verify — never fall back to guessing from working days.
+  const svc = AppointmentService.create(db)
+  const slotBlocks = await Promise.allSettled(
+    (doctors || []).slice(0, 25).map(async (d) => {
+      const av = await svc.availability(availabilityQuerySchema.parse({ doctorId: d.id, days: 7 }))
+      const lines = av.days.map((day) =>
+        day.slots.length
+          ? `  * ${day.weekday} ${day.date}: ${day.slots.slice(0, 12).join(', ')}${day.slots.length > 12 ? ` (+${day.slots.length - 12} more)` : ''}`
+          : `  * ${day.weekday} ${day.date}: no slots — ${day.closedReason ?? 'not available'}`,
+      )
+      return `- ${formatDocName(d.doctorName)}:\n${lines.join('\n')}`
+    }),
+  )
+  const freeSlotsContext = slotBlocks
+    .map((r, i) => {
+      if (r.status === 'fulfilled') return r.value
+      log.warn('live availability could not be read', { doctorId: doctors[i]?.id, err: r.reason })
+      return `- ${formatDocName(doctors[i]?.doctorName ?? 'Doctor')}: LIVE AVAILABILITY COULD NOT BE CHECKED right now. Do not say whether this doctor is available or give any times; say you couldn't verify it and offer to check again or another date.`
+    })
+    .join('\n')
+
+  // Today's and tomorrow's clinic hours from the configured schedule (not a live check).
+  const clinicNow = new Intl.DateTimeFormat('en-GB', { timeZone: CLINIC_TIME_ZONE, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(now)
+  const todayAtAGlance = [
+    clinicDayStatus({ date: todayStr, now: clinicNow, timings: timings || [], exceptions: clinic.dateExceptions }),
+    clinicDayStatus({ date: addDaysIso(todayStr, 1), timings: timings || [], exceptions: clinic.dateExceptions }),
+  ].join('\n')
 
   // In the clinic's time zone (the server may run in UTC: just after midnight
   // in India it would still be "yesterday"), and two weeks so "next Friday" resolves.
@@ -683,7 +665,7 @@ ${languageInstruction(lang)}
 ${HUMAN_STYLE_RULES}
 
 ${REPLY_ACCURACY_RULES}
-- Clinic specifics: before saying a doctor is or isn't available on a day, check that doctor's days, leave and FREE SLOTS, and quote real free times. A fee question about a doctor gets that doctor's fee. "Is the clinic open on X?" → check WORKING HOURS and closures for that exact date.
+- Clinic specifics: "Is the clinic open today / on X?" → TODAY AT A GLANCE or WORKING HOURS and closures for that exact date. Whether a doctor is available, and when → ONLY the LIVE FREE SLOTS below (the doctor's usual days are not availability). A fee question about a doctor gets that doctor's fee.
 
 ### WHERE THIS CHAT CAME FROM
 ${options.replyContext?.promptBlock ?? 'Normal WhatsApp message. Work out what they want from their message and the conversation.'}
@@ -700,18 +682,22 @@ ${[
   (clinic as any).facebookUrl ? `Facebook: ${(clinic as any).facebookUrl}` : '',
 ].filter(Boolean).join('\n')}
 ${knowledge ? `\n### CLINIC KNOWLEDGE (authoritative)\n${knowledge.slice(0, 6000)}\n` : ''}
-### WORKING HOURS
+### TODAY AT A GLANCE (clinic hours from the configured schedule — not a live check of doctors)
+${todayAtAGlance}
+
+### WORKING HOURS (configured weekly schedule)
 ${timingsContext || 'Not configured.'}
 ${clinicExceptionsContext ? `Upcoming closures / special days:\n${clinicExceptionsContext}` : ''}
 
 ### DEPARTMENTS
 ${departmentsContext || 'No separate departments.'}
 
-### DOCTORS
+### DOCTORS (profile and USUAL days — general information, not availability)
 ${doctorsContext || 'No doctors registered.'}
 
-### FREE APPOINTMENT SLOTS — NEXT 7 DAYS (only these can be booked)
-${freeSlotsContext || 'No free slots available.'}
+### LIVE FREE APPOINTMENT SLOTS — from the booking system, next 7 days
+The only source of whether a doctor is available on a date and at what times. Only these slots can be booked; never offer any other date or time.
+${freeSlotsContext || 'No doctors registered.'}
 
 ### SERVICES
 ${servicesContext || 'Not listed.'}
@@ -734,7 +720,7 @@ ${pausedWizard ? `
 The patient is in the middle of booking an appointment in this chat and just asked something else.
 Known so far: ${knownDetails(pausedWizard, todayIn(CLINIC_TIME_ZONE)) || 'nothing yet'}.
 We were waiting for: ${pendingQuestion(pausedWizard)}.
-1. Answer their message first, fully and only from the facts above (check the doctor's days and FREE SLOTS before saying a doctor is or isn't available).
+1. Answer their message first, fully and only from the facts above. Clinic hours come from TODAY AT A GLANCE / WORKING HOURS; a doctor's availability ONLY from LIVE FREE SLOTS — otherwise don't claim either way, offer to check.
 2. Then add ONE short, friendly line that brings them back to the booking by asking for ${pendingQuestion(pausedWizard)} again — in their language. Do not restart the booking, do not ask for anything already known, and never say the appointment is booked.
 3. detected_intent describes their question (timings, pricing, location, doctor_info, general_query…), not appointment_booking.` : ''}
 
@@ -886,54 +872,6 @@ Return ONLY this JSON object. Fill "understanding" first — one short line on w
 
   await reply(aiText, intent, openAIResult.confidence_score)
   return true
-}
-
-/** Slot list computed locally when the booking engine cannot be reached. */
-function localFreeSlots(o: { doctors: any[]; timings: any[]; clinic: any; upcomingAppointments: any[]; days: Date[]; todayStr: string }): string {
-  const parts: string[] = []
-  for (const doc of o.doctors || []) {
-    parts.push(`- ${formatDocName(doc.doctorName)}:`)
-    let any = false
-    for (const d of o.days) {
-      const dateStr = getLocalDateString(d)
-      const weekday = WEEKDAYS[d.getDay()]
-      const clinicEx = (Array.isArray(o.clinic.dateExceptions) ? o.clinic.dateExceptions : []).find((e: any) => e.date === dateStr)
-      if (clinicEx?.is_closed) continue
-      const timing = (o.timings || []).find((t) => t.dayName.toLowerCase() === weekday.toLowerCase())
-      if (!clinicEx && timing?.isClosed) continue
-      const docEx = (Array.isArray(doc.dateExceptions) ? doc.dateExceptions : []).find((e: any) => e.date === dateStr)
-      if (docEx && !docEx.is_available) continue
-      if (!docEx && !doc.availableDays?.some((day: string) => day.toLowerCase() === weekday.toLowerCase())) continue
-
-      let slots: any[] = []
-      if (docEx?.slots?.length) slots = docEx.slots.filter((s: any) => s.is_active)
-      else if (doc.weeklySlots?.[weekday]) slots = doc.weeklySlots[weekday].filter((s: any) => s.is_active)
-      let times: string[] = slots.map((s: any) => String(s.start_time).slice(0, 5))
-      if (!times.length) {
-        const [startHour] = String(doc.availableStartTime || '09:00').split(':').map(Number)
-        const [endHour] = String(doc.availableEndTime || '17:00').split(':').map(Number)
-        for (let h = startHour; h < endHour; h++) times.push(`${String(h).padStart(2, '0')}:00`)
-      }
-      const lunchStart = timing?.lunchBreakStart ? Number(timing.lunchBreakStart.replace(':', '')) : null
-      const lunchEnd = timing?.lunchBreakEnd ? Number(timing.lunchBreakEnd.replace(':', '')) : null
-      const nowVal = new Date().getHours() * 100 + new Date().getMinutes()
-      times = times.filter((t) => {
-        const v = Number(t.replace(':', ''))
-        if (dateStr === o.todayStr && v <= nowVal) return false
-        if (lunchStart !== null && lunchEnd !== null && v >= lunchStart && v < lunchEnd) return false
-        return !o.upcomingAppointments.some((a: any) => {
-          const ad = a.appointmentDate instanceof Date ? getLocalDateString(a.appointmentDate) : String(a.appointmentDate)
-          return a.doctorId === doc.id && ad === dateStr && a.appointmentTime === t
-        })
-      })
-      if (times.length) {
-        any = true
-        parts.push(`  * ${weekday} ${dateStr}: ${times.join(', ')}`)
-      }
-    }
-    if (!any) parts.push('  * No slots available for the next 7 days.')
-  }
-  return parts.join('\n')
 }
 
 function normaliseTime(raw: string): string | null {
@@ -1142,13 +1080,17 @@ async function alertTeam(o: { tenantId: string; clinic: any; contactId: string; 
 function clinicFacts(o: { clinic: any; timings: any[]; doctors: any[]; services: any[]; faqs: any[] }): string {
   const c = o.clinic
   const knowledge = String(c.aiKnowledgeBase || '').trim()
+  const today = todayIn(CLINIC_TIME_ZONE)
+  const now = new Intl.DateTimeFormat('en-GB', { timeZone: CLINIC_TIME_ZONE, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date())
   return [
+    `Today is ${dayLabelLong(today)} (India time).`,
+    `Clinic hours today and tomorrow (configured schedule, not a live check):\n${clinicDayStatus({ date: today, now, timings: o.timings || [], exceptions: c.dateExceptions })}\n${clinicDayStatus({ date: addDaysIso(today, 1), timings: o.timings || [], exceptions: c.dateExceptions })}`,
     `Clinic: ${c.clinicName}`,
     `Address: ${[c.address, c.city, c.state, c.pincode].filter(Boolean).join(', ') || 'not provided'}`,
     c.googleMapLink ? `Google Maps: ${c.googleMapLink}` : '',
     `Phone: ${c.phone || 'not provided'}`,
     `Working hours:\n${(o.timings || []).map((t) => `${t.dayName}: ${t.isClosed ? 'Closed' : `${t.openingTime} - ${t.closingTime}`}`).join('\n') || 'not configured'}`,
-    `Doctors:\n${(o.doctors || []).map((d) => `- ${formatDocName(d.doctorName)} (${d.specialization || 'General'}): consultation fee ₹${d.consultationFee || 0}; days ${d.availableDays?.join(', ') || 'not set'}`).join('\n') || 'none'}`,
+    `Doctors (profile only — not availability):\n${(o.doctors || []).map((d) => `- ${formatDocName(d.doctorName)} (${d.specialization || 'General'}): consultation fee ₹${d.consultationFee || 0}`).join('\n') || 'none'}`,
     (o.services || []).length ? `Services:\n${o.services.map((s) => `- ${s.serviceName}${s.startingPrice ? ` from ₹${s.startingPrice}` : ''}`).join('\n')}` : '',
     (o.faqs || []).length ? `FAQs:\n${o.faqs.map((f) => `Q: ${f.question}\nA: ${f.answer}`).join('\n')}` : '',
     knowledge ? `More about the clinic:\n${knowledge.slice(0, 3000)}` : '',
@@ -1162,11 +1104,13 @@ function clinicFacts(o: { clinic: any; timings: any[]; doctors: any[]; services:
  * is the fee?") from the clinic's own facts — never invented. The booking
  * reply follows it, so this only answers.
  */
-async function answerSideQuestion(o: { question: string; clinic: any; timings: any[]; doctors: any[]; services: any[]; faqs: any[]; lang: DetectedLanguage }): Promise<string> {
+async function answerSideQuestion(o: { question: string; clinic: any; timings: any[]; doctors: any[]; services: any[]; faqs: any[]; lang: DetectedLanguage; followingReply?: string }): Promise<string> {
   try {
     const res = await callLLM(o.question, {
       systemPrompt: `You are the WhatsApp receptionist of "${o.clinic.clinicName}". The patient is booking an appointment and, in the same message, asked something else. Answer ONLY that question, in 1–2 short friendly sentences, using only the clinic facts below. If the facts do not cover it, say you will check with the team — never guess fees, addresses, parking or availability.
 Do not ask any booking question and do not mention booking steps: the booking reply is sent right after yours. Never say an appointment is booked.
+Clinic opening hours are below: answer "is the clinic open today?" from them plainly. They are the configured schedule, so never say you checked live — and never say you can't check. NEVER say whether a doctor is available or free on any day, and never give appointment times: the booking reply covers that from the live booking system.${o.followingReply ? `
+The booking reply sent right after yours says: «${o.followingReply.replace(/\s+/g, ' ').slice(0, 400)}». Don't repeat it and never contradict it (the clinic can be open today while a doctor is not consulting).` : ''}
 Never diagnose or suggest medicines; for symptoms suggest seeing the doctor, and for danger signs (chest pain, breathlessness, heavy bleeding, unconsciousness) tell them to call 108/112 now.
 ${languageInstruction(o.lang)}
 
@@ -1208,7 +1152,9 @@ async function applyBookingFlowResult(o: {
   let result = o.result
   // "Can't come Monday — and what's your fee?": answer the question, then carry on booking.
   const asideQuestion = (result.kind === 'reply' || result.kind === 'book') && result.aside ? result.aside : null
-  const asideP = asideQuestion ? answerSideQuestion({ question: asideQuestion, clinic: o.clinic, timings: o.timings, doctors: o.doctors, services: o.services ?? [], faqs: o.faqs ?? [], lang: o.lang }) : null
+  const asideP = asideQuestion
+    ? answerSideQuestion({ question: asideQuestion, clinic: o.clinic, timings: o.timings, doctors: o.doctors, services: o.services ?? [], faqs: o.faqs ?? [], lang: o.lang, followingReply: result.kind === 'reply' ? result.text : undefined })
+    : null
   const save = (state: unknown, stage: string) =>
     tenantDb(o.tenantId).conversation.update({
       where: { id: o.conversationId },

@@ -136,7 +136,8 @@ describe('conversation 1 — one detail at a time, sounds human', () => {
 
   it('asks to change the date when the doctor is not available', async () => {
     const { transcript, last } = await chat('book appointment', ['Riya 30', '1', '21 nov']);
-    expect(transcript[3]).toContain("isn't available on Sat, 21 Nov");
+    // The backend's reason, in words: this doctor does not consult on that day.
+    expect(transcript[3]).toContain("Sorry, Dr. Swapnil Patil doesn't consult on Sat, 21 Nov.");
     expect(transcript[3]).toContain('Next available');
     expect(reply(last).state.awaiting).toBe('date');
   });
@@ -490,5 +491,45 @@ describe('understands what the patient means, not just what they type', () => {
     expect(reply(ok.last).state.excludedDates).toBeUndefined();
     const pick = await chat('book appointment', ['Riya 30', 'jo doosre number wala hai'], d);
     expect(reply(pick.last).state.departmentId).toBe('d-skin');
+  });
+});
+
+describe('doctor availability comes only from the booking system', () => {
+  it('says why a day has no slots, in the backend terms', async () => {
+    const reasons: Record<string, string> = {
+      '2026-11-21': 'No slots remain on this day.',
+      '2026-11-22': 'This doctor is unavailable on this date.',
+      '2026-11-24': 'The clinic is closed on this date.',
+    };
+    const d = data({
+      availability: async (_doc, from, days) =>
+        Array.from({ length: days }, (_, i) => {
+          const dt = new Date(`${from}T00:00:00Z`);
+          dt.setUTCDate(dt.getUTCDate() + i);
+          const date = dt.toISOString().slice(0, 10);
+          const slots = date === '2026-11-23' ? ['10:00'] : [];
+          return { date, slots, closedReason: slots.length ? null : reasons[date] ?? 'This doctor does not consult on this day.' };
+        }),
+    });
+    const full = await chat('book appointment', ['Riya 30', '1', '21 nov'], d);
+    expect(reply(full.last).text).toContain('has no free slots left on Sat, 21 Nov');
+    const leave = await chat('book appointment', ['Riya 30', '1', '22 nov'], d);
+    expect(reply(leave.last).text).toContain('is on leave on Sun, 22 Nov');
+    const closed = await chat('book appointment', ['Riya 30', '1', '24 nov'], d);
+    expect(reply(closed.last).text).toContain('the clinic is closed on Tue, 24 Nov');
+  });
+
+  it('says it could not verify — never "unavailable" — when the live check fails', async () => {
+    const d = data({
+      availability: async () => {
+        throw new Error('db down');
+      },
+    });
+    const { last } = await chat('book appointment', ['Riya 30', '1', 'today'], d);
+    const r = reply(last);
+    expect(r.text).toBe("Sorry, I couldn't verify the doctor's availability right now. Would you like me to help you check another date?");
+    expect(r.text).not.toMatch(/not available|isn't available|doesn't consult/);
+    expect(r.state).toMatchObject({ name: 'Riya', doctorId: 'doc-swap', awaiting: 'date' });
+    expect(r.state.date).toBeUndefined();
   });
 });
