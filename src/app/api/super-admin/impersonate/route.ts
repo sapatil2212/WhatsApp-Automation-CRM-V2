@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { cookies } from "next/headers";
 import { prisma } from "@/lib/prisma";
-import { generateAccessToken, generateRefreshToken, setAuthCookies, verifySuperAdminToken } from "@/lib/auth";
+import { startSignedInSession, verifySuperAdminToken } from "@/lib/auth";
+import { clientInfoFromHeaders } from "@/lib/user-agent";
 
 async function isAuthed(): Promise<boolean> {
   const cookieStore = await cookies();
@@ -41,27 +42,12 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "User not found" }, { status: 404 });
     }
 
-    const payload = {
-      userId: user.id,
-      email: user.email,
-      role: user.role,
-    };
-
-    const accessToken = generateAccessToken(payload);
-    const refreshToken = generateRefreshToken(payload);
-
-    // Save refresh token to RefreshToken table
-    await prisma.refreshToken.deleteMany({ where: { userId: user.id } });
-    await prisma.refreshToken.create({
-      data: {
-        token: refreshToken,
-        userId: user.id,
-        expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
-      },
-    });
-
-    // Set tenant session cookies
-    await setAuthCookies(accessToken, refreshToken);
+    // Start a tracked session for the user in this browser. It appears in
+    // the user's Active sessions list, and the user's own sign-ins are kept.
+    await startSignedInSession(
+      { userId: user.id, email: user.email, role: user.role },
+      clientInfoFromHeaders(req.headers),
+    );
 
     return NextResponse.json({
       ok: true,

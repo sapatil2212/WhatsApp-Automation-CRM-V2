@@ -16,9 +16,7 @@ vi.mock('next/headers', () => ({
 
 vi.mock('@/lib/auth', () => ({
   verifySuperAdminToken: (token: string) => token === 'valid-super-admin-token',
-  generateAccessToken: () => 'mock-access-token',
-  generateRefreshToken: () => 'mock-refresh-token',
-  setAuthCookies: vi.fn(async () => {}),
+  startSignedInSession: vi.fn(async () => ({ accessToken: 'mock-access-token', refreshToken: 'mock-refresh-token', sessionId: 'sess-1' })),
 }));
 
 vi.mock('@/lib/prisma', () => ({

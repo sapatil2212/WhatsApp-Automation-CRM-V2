@@ -135,8 +135,21 @@ app.prepare().then(() => {
         if (!match) return;
         const jwt = require("jsonwebtoken");
         const payload = jwt.verify(decodeURIComponent(match[1]), process.env.JWT_SECRET || "dev_jwt_access_secret_key_change_me");
+        // A token from a signed-in session (sid) is accepted only while that
+        // session is live. The socket also joins a per-session room so that
+        // signing the session out (Settings -> Active sessions) drops it.
+        if (payload.sid) {
+          const session = await prisma.userSession.findUnique({
+            where: { id: payload.sid },
+            select: { userId: true, revokedAt: true, expiresAt: true },
+          });
+          if (!session || session.userId !== payload.userId || session.revokedAt || session.expiresAt <= new Date()) return;
+        }
         const profile = await prisma.profile.findUnique({ where: { userId: payload.userId }, select: { tenantId: true } });
-        if (profile && profile.tenantId === tenantId) socket.join(tenantId);
+        if (profile && profile.tenantId === tenantId) {
+          socket.join(tenantId);
+          if (payload.sid) socket.join(`session:${payload.sid}`);
+        }
       } catch {
         /* invalid / expired token — ignore the join */
       }

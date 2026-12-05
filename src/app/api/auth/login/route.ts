@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
-import { verifyPassword, generateAccessToken, generateRefreshToken, setAuthCookies } from '@/lib/auth'
+import { verifyPassword, startSignedInSession } from '@/lib/auth'
+import { pruneUserSessions } from '@/lib/auth-sessions'
+import { clientInfoFromHeaders } from '@/lib/user-agent'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 
 export async function POST(req: NextRequest) {
@@ -57,27 +59,13 @@ export async function POST(req: NextRequest) {
       )
     }
 
-    const payload = {
-      userId: user.id,
-      email: user.email,
-      role: user.role
-    }
-
-    const accessToken = generateAccessToken(payload)
-    const refreshToken = generateRefreshToken(payload)
-
-    // 4. Clean up old refresh tokens for this user, then save new one
-    await prisma.refreshToken.deleteMany({ where: { userId: user.id } })
-    await prisma.refreshToken.create({
-      data: {
-        token: refreshToken,
-        userId: user.id,
-        expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000) // 7 days
-      }
-    })
-
-    // 5. Set Cookies and return response
-    await setAuthCookies(accessToken, refreshToken)
+    // 4. Start a new sign-in session on this device. Other devices stay
+    // signed in; the user can end them under Settings → Active sessions.
+    await pruneUserSessions(user.id)
+    await startSignedInSession(
+      { userId: user.id, email: user.email, role: user.role },
+      clientInfoFromHeaders(req.headers)
+    )
 
     return NextResponse.json({
       user: {

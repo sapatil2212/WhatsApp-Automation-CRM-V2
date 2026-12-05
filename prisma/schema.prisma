@@ -32,6 +32,7 @@ model User {
   profile           Profile?
   memberships       WorkspaceMember[]
   refreshTokens     RefreshToken[]
+  sessions          UserSession[]
   tenantsOwned      Tenant[]                     @relation("TenantOwner")
   invitedMembers    WorkspaceMember[]            @relation("Inviter")
   contacts          Contact[]
@@ -56,14 +57,40 @@ model User {
 }
 
 model RefreshToken {
-  id        String   @id @default(uuid())
-  token     String   @unique @db.VarChar(500)
+  id        String       @id @default(uuid())
+  token     String       @unique @db.VarChar(500)
   userId    String
-  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user      User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  /// The sign-in this token belongs to. Null only for tokens issued before
+  /// sessions were tracked; the next rotation attaches them to a new session.
+  sessionId String?
+  session   UserSession? @relation(fields: [sessionId], references: [id], onDelete: Cascade)
   expiresAt DateTime
-  createdAt DateTime @default(now())
+  createdAt DateTime     @default(now())
 
   @@index([userId])
+  @@index([sessionId])
+}
+
+/// One sign-in on one device. Its id travels in both JWTs as `sid`, so a
+/// revoked session is refused on its next request even while its 15-minute
+/// access token is still within its lifetime.
+model UserSession {
+  id            String         @id @default(uuid())
+  userId        String
+  user          User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userAgent     String?        @db.VarChar(512)
+  ipAddress     String?        @db.VarChar(64)
+  /// Approximate location from CDN geo headers, when the host sets them.
+  location      String?        @db.VarChar(120)
+  createdAt     DateTime       @default(now())
+  lastActiveAt  DateTime       @default(now())
+  /// Slides forward with each refresh-token rotation (7 days).
+  expiresAt     DateTime
+  revokedAt     DateTime?
+  refreshTokens RefreshToken[]
+
+  @@index([userId, revokedAt])
 }
 
 model Tenant {

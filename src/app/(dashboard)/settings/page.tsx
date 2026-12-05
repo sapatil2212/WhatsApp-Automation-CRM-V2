@@ -66,12 +66,12 @@ export default function SettingsPage() {
       </div>
 
       {tab === 'profile' && (
-        <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_380px]">
-          <ProfileForm />
-          <div className="space-y-4">
+        <div className="space-y-4">
+          <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_380px]">
+            <ProfileForm />
             <PasswordForm />
-            <SessionsCard />
           </div>
+          <SessionsCard />
         </div>
       )}
       {tab === 'team' && <TeamManager />}

@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from 'next/server'
 import { jwtVerify } from 'jose'
 
 import { isUnknownTopLevelPath } from '@/lib/routing/top-level-routes'
+import { isSessionRevokedLocally } from '@/lib/session-revocations'
 
 const JWT_SECRET = new TextEncoder().encode(process.env.JWT_SECRET || 'chatnexgen_jwt_access_secret_2026_key_v1')
 
@@ -9,15 +10,30 @@ interface JWTPayload {
   userId: string
   email: string
   role: string
+  sid?: string
 }
 
 async function verifyToken(token: string): Promise<JWTPayload | null> {
   try {
     const { payload } = await jwtVerify(token, JWT_SECRET)
-    return payload as unknown as JWTPayload
+    const claims = payload as unknown as JWTPayload
+    // Optimistic check only (in-memory, no DB): a session signed out from
+    // Settings → Active sessions is sent to /login on its next page view.
+    // API routes check the database themselves.
+    if (isSessionRevokedLocally(claims.sid)) return null
+    return claims
   } catch (error) {
     return null
   }
+}
+
+function forwardedClientHeaders(request: NextRequest): Record<string, string> {
+  const out: Record<string, string> = {}
+  for (const name of ['user-agent', 'x-forwarded-for', 'cf-connecting-ip', 'cf-ipcountry', 'x-vercel-ip-city', 'x-vercel-ip-country']) {
+    const value = request.headers.get(name)
+    if (value) out[name] = value
+  }
+  return out
 }
 
 export async function proxy(request: NextRequest) {
@@ -52,7 +68,9 @@ export async function proxy(request: NextRequest) {
       const refreshRes = await fetch(refreshUrl.toString(), {
         method: 'POST',
         headers: {
-          cookie: request.headers.get('cookie') || ''
+          cookie: request.headers.get('cookie') || '',
+          // So a session created at rotation records the real browser and IP.
+          ...forwardedClientHeaders(request),
         }
       })
 

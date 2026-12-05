@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { cookies } from 'next/headers'
 import { prisma } from '@/lib/prisma'
-import { clearAuthCookies, verifyAccessToken, rotateRefreshToken } from '@/lib/auth'
+import { clearAuthCookies, verifyAccessToken, verifyRefreshToken, rotateRefreshToken } from '@/lib/auth'
+import { revokeAllSessionsForUser, revokeUserSessions } from '@/lib/auth-sessions'
 
 export async function POST(req: NextRequest) {
   try {
@@ -29,16 +30,22 @@ export async function POST(req: NextRequest) {
       }
 
       if (payload?.userId) {
-        // Delete ALL refresh tokens for this user
+        // End every sign-in of this user (sessions and refresh tokens)
+        await revokeAllSessionsForUser(payload.userId).catch(() => {})
+      }
+    } else {
+      // End this device's session. The refresh token's signature proves
+      // which user and session it belongs to; revocation is scoped to that user.
+      const session = (refreshToken ? verifyRefreshToken(refreshToken) : null) ?? (accessToken ? verifyAccessToken(accessToken) : null)
+      if (session?.sid) {
+        await revokeUserSessions(session.userId, { sessionIds: [session.sid] }).catch(() => {})
+      }
+      if (refreshToken) {
+        // Remove just the current token from database
         await prisma.refreshToken.deleteMany({
-          where: { userId: payload.userId }
+          where: { token: refreshToken }
         }).catch(() => {})
       }
-    } else if (refreshToken) {
-      // Remove just the current token from database
-      await prisma.refreshToken.deleteMany({
-        where: { token: refreshToken }
-      }).catch(() => {})
     }
 
     // Clear cookies

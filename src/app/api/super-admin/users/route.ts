@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { cookies } from "next/headers";
 import { prisma } from "@/lib/prisma";
 import { hashPassword, verifySuperAdminToken } from "@/lib/auth";
+import { revokeAllSessionsForUser } from "@/lib/auth-sessions";
 import nodemailer from "nodemailer";
 import { emailLayout, emailHeading, emailSubtitle, emailText, emailButton, emailDivider, emailTokens } from "@/lib/email/template";
 
@@ -284,7 +285,7 @@ export async function PATCH(req: NextRequest) {
 
     // If access is being revoked, immediately kill all active sessions
     if (isVerified === false) {
-      await prisma.refreshToken.deleteMany({ where: { userId: id } });
+      await revokeAllSessionsForUser(id);
     }
 
     // Update profile fields

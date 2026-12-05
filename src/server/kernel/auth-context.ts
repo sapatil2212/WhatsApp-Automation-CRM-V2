@@ -15,6 +15,7 @@ import { timingSafeEqual } from 'node:crypto';
 import { cookies } from 'next/headers';
 
 import { rotateRefreshToken, verifyAccessToken, verifySuperAdminToken } from '@/lib/auth';
+import { getSessionState, isSessionUsable, touchSession } from '@/lib/auth-sessions';
 
 import { systemDb } from './db';
 import { ForbiddenError, InternalError, TenantContextMissingError, UnauthenticatedError } from './errors';
@@ -30,6 +31,8 @@ export interface AuthContext {
   readonly role: string;
   readonly tenantId: string;
   readonly profileId: string;
+  /** Sign-in session of this request; null for a token issued before sessions were tracked. */
+  readonly sessionId?: string | null;
 }
 
 /** Identity without a tenant — used by routes that run pre-provisioning. */
@@ -37,6 +40,7 @@ export interface PrincipalContext {
   readonly userId: string;
   readonly email: string;
   readonly role: string;
+  readonly sessionId?: string | null;
 }
 
 interface ContextCarrier {
@@ -52,6 +56,10 @@ function carrier(): ContextCarrier | undefined {
  * Verifies the access token; if it is expired but a refresh token is
  * present, rotates it (which also re-issues both cookies). Returns null
  * when there is no usable session.
+ *
+ * A token that names a sign-in session (`sid`) is accepted only while that
+ * session is live in the database, so a revoked session stops working on
+ * its very next request rather than when its access token expires.
  */
 export async function resolvePrincipal(): Promise<PrincipalContext | null> {
   const cached = carrier();
@@ -63,13 +71,25 @@ export async function resolvePrincipal(): Promise<PrincipalContext | null> {
 
   let payload = accessToken ? verifyAccessToken(accessToken) : null;
 
+  if (payload?.sid) {
+    const session = await getSessionState(payload.sid);
+    if (isSessionUsable(session, payload.userId)) {
+      void touchSession(session);
+    } else {
+      log.info('access token refused: session revoked or expired');
+      payload = null;
+    }
+  }
+
+  // Rotation re-checks the session, so a revoked session cannot come back
+  // through its refresh token either.
   if (!payload && refreshToken) {
     const rotation = await rotateRefreshToken(refreshToken);
     payload = rotation?.user ?? null;
   }
 
   const principal: PrincipalContext | null = payload
-    ? { userId: payload.userId, email: payload.email, role: payload.role }
+    ? { userId: payload.userId, email: payload.email, role: payload.role, sessionId: payload.sid ?? null }
     : null;
 
   if (cached) cached.__principal = principal;
@@ -119,6 +139,7 @@ export async function resolveAuthContext(): Promise<AuthContext | null> {
     role: principal.role,
     tenantId: profile.tenantId,
     profileId: profile.id,
+    sessionId: principal.sessionId ?? null,
   };
 
   if (cached) cached.__authContext = context;

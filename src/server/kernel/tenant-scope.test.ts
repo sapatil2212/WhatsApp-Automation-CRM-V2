@@ -91,7 +91,7 @@ describe('TENANT_SCOPES', () => {
       .map(([name, scope]) => ({ name, reason: (scope as { reason: string }).reason }));
 
     // Platform CMS, billing and marketing tables are managed by super admins and have no tenant column.
-    expect(globals.map((entry) => entry.name).sort()).toEqual(['BillingPayment', 'BillingWebhookEvent', 'CmsAnnouncement', 'CmsArticle', 'CmsChangelog', 'CmsSetting', 'MarketingOffer', 'PromoCode', 'PromoRedemption', 'RefreshToken', 'Tenant', 'User']);
+    expect(globals.map((entry) => entry.name).sort()).toEqual(['BillingPayment', 'BillingWebhookEvent', 'CmsAnnouncement', 'CmsArticle', 'CmsChangelog', 'CmsSetting', 'MarketingOffer', 'PromoCode', 'PromoRedemption', 'RefreshToken', 'Tenant', 'User', 'UserSession']);
     for (const entry of globals) {
       expect(entry.reason.length, `${entry.name} needs a justification`).toBeGreaterThan(10);
     }

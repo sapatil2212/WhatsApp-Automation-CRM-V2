@@ -60,6 +60,7 @@ export const TENANT_SCOPES: Readonly<Record<ModelName, TenantScope>> = {
   // ── global ────────────────────────────────────────────────────────
   User: { kind: 'global', reason: 'Identity table shared across tenants; owns the tenant relation.' },
   RefreshToken: { kind: 'global', reason: 'Session store keyed by userId, not tenantId.' },
+  UserSession: { kind: 'global', reason: 'Sign-in sessions keyed by userId; a user signs in before any tenant is resolved.' },
   Tenant: { kind: 'global', reason: 'The tenant table itself.' },
   CmsAnnouncement: { kind: 'global', reason: 'Platform CMS content managed by super admins, shown to every tenant.' },
   MarketingOffer: { kind: 'global', reason: 'Marketing-site pop-ups managed by super admins; no tenant exists yet for visitors.' },
