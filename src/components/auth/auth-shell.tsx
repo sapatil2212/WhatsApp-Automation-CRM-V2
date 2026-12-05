@@ -37,10 +37,10 @@ export function AuthShell({ children, topRight, maxWidth = "narrow", className }
         <div className="space-y-6">
           {/* Same visual as the home-page hero. */}
           <Image
-            src="/images/hero-images/hero-01.png"
-            alt="Customer receiving WhatsApp cart and payment reminders from a business"
-            width={1264}
-            height={844}
+            src="/images/hero-images/hero-02.webp"
+            alt="Smiling customer reading a WhatsApp restock offer from a beauty brand and replying that she placed her order"
+            width={1044}
+            height={902}
             priority
             sizes="40vw"
             className="h-auto w-full select-none drop-shadow-[0_20px_40px_rgba(0,0,0,0.12)]"
