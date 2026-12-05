@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { newPublicToken, PUBLIC_TOKEN_RE } from '@/lib/reviews/token';
 import { qrPng, qrSvg, reviewUrl, safeColor } from '@/lib/reviews/qr';
 
-import { buildDraftPrompt, cleanDrafts } from './review-ai.service';
+import { __clearDraftHistory, buildDraftPrompt, cleanDrafts, draftSimilarity, DRAFT_MIN_CHARS, pickAngles, recentDrafts, rememberDrafts } from './review-ai.service';
 import { TENANT_SCOPES } from '../kernel/tenant-scope';
 import { approveBodySchema, eventBodySchema, feedbackBodySchema } from './review-public.service';
 import { businessBodySchema } from './review.service';
@@ -22,7 +22,7 @@ describe('review AI drafts', () => {
   });
 
   it('limits the number of drafts and trims whitespace', () => {
-    const out = cleanDrafts(['  First   draft here.  ', 'Second draft is here.', 'Third draft is here.', 'Fourth draft is here.'], 5, 3);
+    const out = cleanDrafts(['  First   draft here.  ', 'Quick visit, polite reception.', 'Clean waiting area overall.', 'Would come back again.'], 5, 3);
     expect(out).toHaveLength(3);
     expect(out[0]).toBe('First draft here.');
   });
@@ -39,7 +39,59 @@ describe('review AI drafts', () => {
   it('prompt handles an empty feedback honestly', () => {
     const p = buildDraftPrompt({ business, rating: 5, feedback: '', language: 'en', count: 3 });
     expect(p).toContain('no details given');
-    expect(p).toMatch(/mention no specifics/);
+    expect(p).toMatch(/not with made-up specifics/);
+  });
+
+  it('asks for 3 to 4 sentences about this business, each draft from a different angle', () => {
+    const p = buildDraftPrompt({ business, rating: 5, feedback: 'Painless cleaning, doctor explained everything.', language: 'en', count: 3 });
+    expect(p).toMatch(/3 to 4 sentences/);
+    expect(p).toContain('(Dentist)');
+    expect(p).toMatch(/Draft 1: .*\n\s+Draft 2: .*\n\s+Draft 3: /);
+    expect(new Set(pickAngles(3)).size).toBe(3);
+  });
+
+  it('asks for natural Roman-script Hinglish, not formal Hindi', () => {
+    const p = buildDraftPrompt({ business, rating: 4, feedback: 'Staff accha tha', language: 'hinglish', count: 3 });
+    expect(p).toMatch(/Roman letters/);
+    expect(p).toMatch(/not Devanagari/);
+    expect(p).toContain('Bahut accha experience raha');
+  });
+
+  it('tells the AI which recent drafts other customers got', () => {
+    const p = buildDraftPrompt({ business, rating: 5, feedback: '', language: 'en', count: 3, avoid: ['Bahut accha experience raha Sunrise Dental mein.'] });
+    expect(p).toContain('Other customers already got these drafts');
+    expect(p).toContain('Bahut accha experience raha Sunrise Dental mein.');
+  });
+});
+
+describe('review AI drafts are unique', () => {
+  const long = (s: string) => `${s} `.repeat(6).trim();
+
+  it('measures how alike two drafts are', () => {
+    expect(draftSimilarity('Doctor ne bahut acche se samjhaya, staff bhi helpful tha.', 'Doctor ne bahut acche se samjhaya, staff bhi helpful tha!')).toBe(1);
+    expect(draftSimilarity('Clinic saaf tha aur wait kam tha.', 'Treatment painless raha, next time bhi aaunga.')).toBe(0);
+  });
+
+  it('drops near-copies within one set and of drafts other customers already got', () => {
+    const a = long('Doctor ne pura process clearly samjhaya aur cleaning bilkul painless rahi.');
+    const b = long('Doctor ne pura process clearly samjhaya aur cleaning ekdum painless rahi.');
+    const c = long('Reception par wait thoda tha, lekin treatment ke baad sab theek laga.');
+    expect(cleanDrafts([a, b, c], 5, 3, { minChars: DRAFT_MIN_CHARS })).toEqual([a, c]);
+    expect(cleanDrafts([a, c], 5, 3, { minChars: DRAFT_MIN_CHARS, avoid: [b] })).toEqual([c]);
+  });
+
+  it('drops drafts too short to fill 3 to 4 lines', () => {
+    expect(cleanDrafts(['Accha tha.', long('Overall experience kaafi accha raha, aur main dobara zaroor aaunga.')], 5, 3, { minChars: DRAFT_MIN_CHARS })).toHaveLength(1);
+  });
+
+  it('remembers recent drafts per business, keeping businesses apart', () => {
+    __clearDraftHistory();
+    rememberDrafts({ id: 'b1', name: 'Sunrise Dental' }, ['one', 'two']);
+    rememberDrafts({ id: 'b2', name: 'Other Clinic' }, ['three']);
+    expect(recentDrafts({ id: 'b1', name: 'Sunrise Dental' })).toEqual(['one', 'two']);
+    expect(recentDrafts({ id: 'b2', name: 'Other Clinic' })).toEqual(['three']);
+    for (let i = 0; i < 50; i++) rememberDrafts({ id: 'b1', name: 'Sunrise Dental' }, [`d${i}`]);
+    expect(recentDrafts({ id: 'b1', name: 'Sunrise Dental' })).toHaveLength(40);
   });
 });
 
