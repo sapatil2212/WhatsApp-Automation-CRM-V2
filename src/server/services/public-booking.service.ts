@@ -14,6 +14,7 @@ import { isValidE164, sanitizePhoneForMeta } from '@/lib/whatsapp/phone-utils';
 import { ConflictError, NotFoundError, systemDb, tenantDb, ValidationError } from '../kernel';
 import { bookingSlugFor, isUuid, resolveBookingRef } from './booking-slug';
 import { bookableDepartments } from './public-booking-departments';
+import { getOfficialWhatsappNumber } from './official-whatsapp';
 import { appointmentValues, deliverAppointmentMessage } from './appointment-notify';
 import { triggerRealtimeEvent } from '@/lib/realtime';
 import { AppointmentService, CLINIC_TIME_ZONE } from './appointment.service';
@@ -99,6 +100,8 @@ function businessTimings(value: unknown): DayTiming[] {
 export async function publicProfile(ref: string) {
   const target = await resolveTarget(ref);
   const id = target.id;
+  // The number connected under Integrations → WhatsApp, for "Book on WhatsApp".
+  const officialWhatsappPromise = getOfficialWhatsappNumber(target.tenantId);
   if (target.kind === 'clinic') {
     const clinic = await systemDb.clinic.findUnique({
       where: { id },
@@ -135,6 +138,7 @@ export async function publicProfile(ref: string) {
       address: [clinic.address, clinic.city, clinic.state, clinic.pincode].filter(Boolean).join(', '),
       phone: clinic.phone,
       whatsapp: clinic.whatsappNumber,
+      officialWhatsapp: await officialWhatsappPromise,
       mapLink: clinic.googleMapLink,
       logoUrl: brand?.logoMime ? `/api/public/booking/${encodeURIComponent(ref)}/logo?v=${brand.updatedAt.getTime()}` : null,
       timings: clinic.timings.map((t) => ({ day: t.dayName, closed: t.isClosed, open: t.openingTime, close: t.closingTime })),
@@ -162,6 +166,7 @@ export async function publicProfile(ref: string) {
     address: [biz.address, biz.city, biz.state, biz.pincode].filter(Boolean).join(', '),
     phone: biz.phone,
     whatsapp: biz.whatsappNumber,
+    officialWhatsapp: await officialWhatsappPromise,
     mapLink: biz.googleMapLink,
     timings: businessTimings(biz.workingHours).map((t) => ({ day: t.dayName, closed: t.isClosed, open: t.openingTime, close: t.closingTime })),
     departments: [...new Set(biz.services.map((s) => s.category?.trim()).filter(Boolean) as string[])].sort(),

@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useState } from 'react';
 import { useParams } from 'next/navigation';
 import {
   ArrowLeft, ArrowRight, CalendarDays, CalendarPlus, Check, CheckCircle2, ChevronRight, Clock, Layers, Loader2, Mail, MapPin,
@@ -33,6 +33,8 @@ interface Profile {
   address: string;
   phone: string | null;
   whatsapp: string | null;
+  /** The business's official WhatsApp number (connected under Integrations), wa.me digits. */
+  officialWhatsapp?: string | null;
   mapLink: string | null;
   /** Clinic logo uploaded in Prescription setup, if any. */
   logoUrl?: string | null;
@@ -120,8 +122,20 @@ function downloadIcs(o: { title: string; date: string; time: string; minutes: nu
 }
 
 // Compact fields: 12px / h-8 on phones, 13px / h-9 from sm up (iOS focus-zoom is disabled in book/layout.tsx).
-const fieldBase = 'h-8 w-full rounded-lg border border-slate-200 bg-white text-[12px] text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 disabled:cursor-not-allowed disabled:bg-slate-50 disabled:text-slate-400 aria-[invalid=true]:border-red-400 sm:h-9 sm:text-[13px]';
-const primaryBtn = 'flex h-8 items-center justify-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 text-[12px] sm:h-9 sm:px-4 sm:text-[13px] font-semibold text-white transition hover:bg-emerald-700 disabled:opacity-60';
+/**
+ * The WhatsApp logo's gradient (#57D163 → #23B33A) is the page's accent: buttons are
+ * filled with it and focused fields get a border in it.
+ * White as `text-[#ffffff]`: the light theme in globals.css turns `.text-white` dark
+ * except on a fixed list of background classes.
+ */
+const waGradient = 'bg-gradient-to-b from-[#57D163] to-[#23B33A] text-[#ffffff] shadow-sm transition hover:brightness-95';
+/** Gradient border on focus: white padding-box over a gradient border-box. */
+const waFocus =
+  'focus:border-transparent focus:[background:linear-gradient(#fff,#fff)_padding-box,linear-gradient(to_bottom,#57D163,#23B33A)_border-box] focus:ring-2 focus:ring-[#23B33A]/20';
+const fieldBase = `h-8 w-full rounded-lg border border-slate-200 bg-white text-[12px] text-slate-900 outline-none transition placeholder:text-slate-400 ${waFocus} disabled:cursor-not-allowed disabled:bg-slate-50 disabled:text-slate-400 aria-[invalid=true]:border-red-400 sm:h-9 sm:text-[13px]`;
+const primaryBtn = `flex h-8 items-center justify-center gap-1.5 rounded-lg px-3.5 text-[12px] sm:h-9 sm:px-4 sm:text-[13px] font-semibold ${waGradient} disabled:opacity-60 disabled:hover:brightness-100`;
+/** Buttons that open WhatsApp: the same look as the form's primary button. */
+const waBtn = primaryBtn;
 const ghostBtn = 'flex h-8 items-center justify-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 text-[12px] sm:h-9 sm:px-3 sm:text-[13px] font-medium text-slate-700 transition hover:bg-slate-50 disabled:opacity-50';
 
 export default function PublicBookingPage() {
@@ -359,7 +373,7 @@ export default function PublicBookingPage() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const waNumber = digits(booked?.businessWhatsapp || profile?.whatsapp || '');
+  const waNumber = digits(profile?.officialWhatsapp || booked?.businessWhatsapp || profile?.whatsapp || '');
 
   if (error && !profile) {
     return (
@@ -386,7 +400,14 @@ export default function PublicBookingPage() {
   const stepIdx = STEPS.findIndex((s) => s.id === step);
   const mapHref = profile.mapLink || (profile.address ? `https://maps.google.com/?q=${encodeURIComponent(profile.address)}` : null);
   const phoneHref = profile.phone ? `tel:${digits(profile.phone)}` : null;
-  const waHref = digits(profile.whatsapp || '') ? `https://wa.me/${digits(profile.whatsapp || '')}` : null;
+  // The official (connected) number first; the profile's own number only when none is connected.
+  const contactWa = digits(profile.officialWhatsapp || profile.whatsapp || '');
+  const waHref = contactWa ? `https://wa.me/${contactWa}` : null;
+  // Opens a chat with the official number, pre-filled so the WhatsApp booking
+  // assistant starts straight away ("book … appointment" starts it).
+  const bookOnWaHref = profile.officialWhatsapp
+    ? `https://wa.me/${digits(profile.officialWhatsapp)}?text=${encodeURIComponent(`Hi ${profile.name}, I'd like to book an appointment.`)}`
+    : null;
   const fee = doctor?.fee || service?.price || 0;
   const serviceIdx = service ? serviceOptions.findIndex((s) => s.id === service.id && s.name === service.name) : -1;
 
@@ -406,14 +427,33 @@ export default function PublicBookingPage() {
             <p className="truncate text-[11px] text-slate-500">{[profile.type?.replace(/_/g, ' '), 'Book an appointment'].filter(Boolean).join(' · ')}</p>
           </div>
           <div className="flex shrink-0 items-center gap-1.5">
-            {phoneHref && <a href={phoneHref} aria-label="Call" className="flex size-8 items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50 sm:w-auto sm:gap-1.5 sm:px-2.5 sm:text-[12px] sm:font-medium"><Phone className="size-3.5" /><span className="hidden sm:inline">Call</span></a>}
-            {waHref && <a href={waHref} target="_blank" rel="noreferrer" aria-label="WhatsApp" className="flex size-8 items-center justify-center rounded-lg bg-[#25D366] text-white hover:brightness-95 sm:w-auto sm:gap-1.5 sm:px-2.5 sm:text-[12px] sm:font-medium"><WhatsAppIcon className="size-4" /><span className="hidden sm:inline">WhatsApp</span></a>}
+            {phoneHref && <a href={phoneHref} aria-label="Call" title="Call" className="flex size-9 items-center justify-center rounded-lg border border-slate-200 text-slate-600 transition hover:bg-slate-50"><Phone className="size-4" /></a>}
+            {waHref && <a href={waHref} target="_blank" rel="noreferrer" aria-label="WhatsApp" title="WhatsApp" className={`flex size-9 items-center justify-center rounded-lg ${waGradient}`}><WhatsAppLogo className="size-6" /></a>}
           </div>
         </div>
       </header>
 
       <div className="mx-auto grid max-w-5xl items-start gap-3 px-2.5 py-3 sm:gap-4 sm:px-4 sm:py-5 lg:grid-cols-[minmax(0,1fr)_280px]">
         <div className="min-w-0 space-y-3">
+          {step !== 'done' && bookOnWaHref && (
+            <div className="flex flex-col gap-2.5 rounded-xl border border-emerald-200 bg-emerald-50/70 p-3 sm:flex-row sm:items-center sm:justify-between sm:p-3.5">
+              <div className="flex min-w-0 items-center gap-2.5">
+                <WhatsAppLogo className="size-10 shrink-0" />
+                <div className="min-w-0">
+                  <p className="text-[13px] font-semibold text-emerald-900 sm:text-sm">Prefer WhatsApp?</p>
+                  <p className="text-[11px] text-emerald-800/80 sm:text-[12px]">Book your appointment in a quick chat with us.</p>
+                </div>
+              </div>
+              <a
+                href={bookOnWaHref}
+                target="_blank"
+                rel="noreferrer"
+                className={`${waBtn} w-full shrink-0 sm:w-auto`}
+              >
+                <WhatsAppLogo className="size-5" /> Book on WhatsApp
+              </a>
+            </div>
+          )}
           {step !== 'done' && (
             <ol className="flex items-center gap-1 rounded-xl border border-slate-200 bg-white p-1.5" aria-label="Booking steps">
               {STEPS.map((s, i) => {
@@ -427,7 +467,7 @@ export default function PublicBookingPage() {
                       onClick={() => goTo(s.id)}
                       className={`flex min-w-0 flex-1 items-center justify-center gap-1.5 rounded-lg px-1.5 py-1.5 text-[12px] transition sm:justify-start sm:px-2 sm:text-[13px] ${on ? 'bg-emerald-50 font-semibold text-emerald-800' : done ? 'text-slate-700 hover:bg-slate-50' : 'text-slate-400'}`}
                     >
-                      <span className={`flex size-5 shrink-0 items-center justify-center rounded-full text-[10px] font-bold ${done ? 'bg-emerald-100 text-emerald-700' : on ? 'bg-emerald-600 text-white' : 'bg-slate-100 text-slate-500'}`}>
+                      <span className={`flex size-5 shrink-0 items-center justify-center rounded-full text-[10px] font-bold ${done ? 'bg-emerald-100 text-emerald-700' : on ? 'bg-gradient-to-b from-[#57D163] to-[#23B33A] text-[#ffffff]' : 'bg-slate-100 text-slate-500'}`}>
                         {done ? <Check className="size-3" /> : i + 1}
                       </span>
                       <span className="truncate sm:hidden">{s.short}</span>
@@ -569,7 +609,7 @@ export default function PublicBookingPage() {
 
                   {isClinic && (
                     <Field id="bk-reason" label="Reason" required className="col-span-2" hint={`${complaint.length}/500`}>
-                      <textarea id="bk-reason" rows={2} value={complaint} maxLength={500} onChange={(e) => setComplaint(e.target.value)} className="w-full resize-none rounded-lg border border-slate-200 px-2.5 py-1.5 text-[12px] outline-none placeholder:text-slate-400 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 sm:px-3 sm:py-2 sm:text-[13px]" placeholder="e.g. Tooth pain and swelling for 2 days" />
+                      <textarea id="bk-reason" rows={2} value={complaint} maxLength={500} onChange={(e) => setComplaint(e.target.value)} className={`w-full resize-none rounded-lg border border-slate-200 px-2.5 py-1.5 text-[12px] outline-none placeholder:text-slate-400 ${waFocus} sm:px-3 sm:py-2 sm:text-[13px]`} placeholder="e.g. Tooth pain and swelling for 2 days" />
                     </Field>
                   )}
                 </div>
@@ -599,8 +639,8 @@ export default function PublicBookingPage() {
                   {complaint.trim() && <Row label="Reason" value={complaint.trim()} />}
                 </dl>
 
-                <label className={`flex items-start gap-2.5 rounded-lg border p-2.5 text-[12px] leading-relaxed ${hasPhone ? 'cursor-pointer border-slate-200 hover:border-emerald-400' : 'border-slate-100 bg-slate-50 text-slate-400'}`}>
-                  <input type="checkbox" checked={consent && hasPhone} disabled={!hasPhone} onChange={(e) => setConsent(e.target.checked)} className="mt-0.5 size-4 shrink-0 accent-emerald-600" />
+                <label className={`flex items-start gap-2.5 rounded-lg border p-2.5 text-[12px] leading-relaxed ${hasPhone ? 'cursor-pointer border-slate-200 hover:border-[#57D163]' : 'border-slate-100 bg-slate-50 text-slate-400'}`}>
+                  <input type="checkbox" checked={consent && hasPhone} disabled={!hasPhone} onChange={(e) => setConsent(e.target.checked)} className="mt-0.5 size-4 shrink-0 accent-[#23B33A]" />
                   <span>
                     {CONSENT_TEXT}
                     {!hasPhone && <span className="mt-0.5 block text-[11px]">Add a WhatsApp number in step 1 to enable WhatsApp updates.</span>}
@@ -651,8 +691,8 @@ export default function PublicBookingPage() {
                     <CalendarPlus className="size-3.5" /> Add to calendar
                   </button>
                   {waNumber && consent && hasPhone && !booked.whatsappSent && (
-                    <a href={`https://wa.me/${waNumber}?text=${encodeURIComponent(`Hi, I just booked an appointment. Appointment ID ${booked.ref}, clinic queue no. ${booked.token}.`)}`} className="flex h-9 items-center justify-center gap-1.5 rounded-lg bg-[#25D366] px-4 text-[13px] font-semibold text-white hover:brightness-95">
-                      <WhatsAppIcon className="size-4" /> Message us on WhatsApp
+                    <a href={`https://wa.me/${waNumber}?text=${encodeURIComponent(`Hi, I just booked an appointment. Appointment ID ${booked.ref}, clinic queue no. ${booked.token}.`)}`} className={waBtn}>
+                      <WhatsAppLogo className="size-5" /> Message us on WhatsApp
                     </a>
                   )}
                   <button type="button" onClick={bookAnother} className={ghostBtn}><RotateCcw className="size-3.5" /> Book another</button>
@@ -720,11 +760,33 @@ function ClinicLogo({ name, src }: { name: string; src?: string | null }) {
   return <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-emerald-600 text-[12px] font-bold text-white sm:size-9 sm:text-[13px]">{initials(name)}</span>;
 }
 
-/** Official WhatsApp glyph (brand mark), drawn in currentColor. */
-function WhatsAppIcon({ className }: { className?: string }) {
+/** WhatsApp glyph: the speech-bubble ring and handset, as one path. */
+const WA_GLYPH =
+  "M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 01-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.86 9.86 0 01-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 012.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0012.05 0C5.495 0 .16 5.335.157 11.892c0 2.096.547 4.142 1.588 5.945L.057 24l6.305-1.654a11.882 11.882 0 005.683 1.448h.005c6.554 0 11.89-5.335 11.893-11.893a11.821 11.821 0 00-3.48-8.413z";
+
+/**
+ * The WhatsApp logo in its own colours: a green gradient bubble (#57D163 at
+ * the top to #23B33A at the bottom), the white ring, a green gradient inside
+ * and the white handset. Built from the glyph so it stays crisp at any size.
+ */
+function WhatsAppLogo({ className }: { className?: string }) {
+  const gid = `wa-grad-${useId().replace(/[^a-zA-Z0-9_-]/g, '')}`;
   return (
-    <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden className={className}>
-      <path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 01-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.86 9.86 0 01-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 012.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0012.05 0C5.495 0 .16 5.335.157 11.892c0 2.096.547 4.142 1.588 5.945L.057 24l6.305-1.654a11.882 11.882 0 005.683 1.448h.005c6.554 0 11.89-5.335 11.893-11.893a11.821 11.821 0 00-3.48-8.413z" />
+    <svg viewBox="-1.5 -1.5 27 27" aria-hidden className={className}>
+      <defs>
+        {/* One gradient across the whole logo, so every layer blends. */}
+        <linearGradient id={gid} gradientUnits="userSpaceOnUse" x1="0" y1="-1.5" x2="0" y2="25.5">
+          <stop offset="0" stopColor="#57D163" />
+          <stop offset="1" stopColor="#23B33A" />
+        </linearGradient>
+      </defs>
+      {/* Outer green edge: the glyph's silhouette, widened by a stroke. */}
+      <path d={WA_GLYPH} fill={`url(#${gid})`} stroke={`url(#${gid})`} strokeWidth={2.6} strokeLinejoin="round" />
+      {/* Green inside the ring, including the tail. */}
+      <circle cx="12.05" cy="11.95" r="10.2" fill={`url(#${gid})`} />
+      <polygon points="1.4,22.6 3.6,16 8.2,20.4" fill={`url(#${gid})`} />
+      {/* White ring and handset. */}
+      <path d={WA_GLYPH} fill="#FFFFFF" />
     </svg>
   );
 }

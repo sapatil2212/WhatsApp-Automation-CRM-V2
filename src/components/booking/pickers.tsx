@@ -10,8 +10,17 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { CalendarDays, Check, ChevronDown, ChevronLeft, ChevronRight, Loader2, Search, type LucideIcon } from 'lucide-react';
 
+/**
+ * Accent: the WhatsApp logo's gradient (#57D163 → #23B33A), as on the booking page.
+ * A gradient border is a white padding-box over a gradient border-box. White text is
+ * `text-[#ffffff]` because the light theme in globals.css turns `.text-white` dark.
+ */
+const GRADIENT_BORDER = '[background:linear-gradient(#fff,#fff)_padding-box,linear-gradient(to_bottom,#57D163,#23B33A)_border-box]';
+const gradientBorder = `border-transparent ${GRADIENT_BORDER} ring-2 ring-[#23B33A]/20`;
+const gradientFill = 'border-transparent bg-gradient-to-b from-[#57D163] to-[#23B33A] text-[#ffffff]';
+
 const triggerCls =
-  'flex h-8 w-full items-center gap-1.5 rounded-lg border bg-white pl-2 pr-1.5 text-left text-[12px] outline-none transition sm:h-9 sm:gap-2 sm:pl-2.5 sm:pr-2 sm:text-[13px] focus-visible:border-emerald-500 focus-visible:ring-2 focus-visible:ring-emerald-500/20 disabled:cursor-not-allowed disabled:bg-slate-50';
+  'flex h-8 w-full items-center gap-1.5 rounded-lg border bg-white pl-2 pr-1.5 text-left text-[12px] outline-none transition sm:h-9 sm:gap-2 sm:pl-2.5 sm:pr-2 sm:text-[13px] focus-visible:border-transparent focus-visible:[background:linear-gradient(#fff,#fff)_padding-box,linear-gradient(to_bottom,#57D163,#23B33A)_border-box] focus-visible:ring-2 focus-visible:ring-[#23B33A]/20 disabled:cursor-not-allowed disabled:bg-slate-50';
 
 // ── shared popover ─────────────────────────────────────────────
 
@@ -99,7 +108,7 @@ function Trigger({ id, open, disabled, loading, icon: Icon, label, placeholder, 
       aria-labelledby={labelledBy ? `${labelledBy} ${id}` : undefined}
       onClick={onOpen}
       onKeyDown={onKeyDown}
-      className={`${triggerCls} ${open ? 'border-emerald-500 ring-2 ring-emerald-500/20' : invalid ? 'border-red-400' : 'border-slate-200 hover:border-slate-300'}`}
+      className={`${triggerCls} ${open ? gradientBorder : invalid ? 'border-red-400' : 'border-slate-200 hover:border-slate-300'}`}
     >
       <Icon className={`size-3.5 shrink-0 ${label ? 'text-emerald-600' : 'text-slate-400'}`} />
       <span className={`min-w-0 flex-1 truncate ${label ? 'text-slate-900' : 'text-slate-400'}`}>{label || placeholder}</span>
@@ -291,7 +300,7 @@ export function Dropdown({ id: idProp, value, onChange, options, placeholder, ti
                   placeholder="Search…"
                   aria-controls={`${id}-list`}
                   aria-activedescendant={active >= 0 ? optionId(active) : undefined}
-                  className="h-8 w-full rounded-md border border-slate-200 pl-8 pr-2 text-[13px] outline-none focus:border-emerald-500"
+                  className="h-8 w-full rounded-md border border-slate-200 pl-8 pr-2 text-[13px] outline-none focus:border-transparent focus:[background:linear-gradient(#fff,#fff)_padding-box,linear-gradient(to_bottom,#57D163,#23B33A)_border-box]"
                 />
               </span>
             </div>
@@ -328,7 +337,7 @@ export function Dropdown({ id: idProp, value, onChange, options, placeholder, ti
                           onPointerMove={(e) => { if (e.pointerType === 'mouse' && !o.disabled && active !== i) setActive(i); }}
                           onClick={() => pick(o)}
                           className={`h-9 rounded-md border text-[13px] font-medium transition ${
-                            isSel ? 'border-emerald-600 bg-emerald-600 text-white' : o.disabled ? 'cursor-not-allowed border-slate-100 text-slate-300 line-through' : isActive ? 'border-emerald-400 bg-emerald-50 text-emerald-800' : 'border-slate-200 text-slate-700'
+                            isSel ? `${gradientFill} shadow-sm` : o.disabled ? 'cursor-not-allowed border-slate-100 text-slate-300 line-through' : isActive ? 'border-emerald-400 bg-emerald-50 text-emerald-800' : 'border-slate-200 text-slate-700'
                           }`}
                         >
                           {o.label}
@@ -533,8 +542,8 @@ export function DatePicker({ id: idProp, value, onChange, available, min, max, p
                     title={reason ?? undefined}
                     onClick={() => pick(d)}
                     onFocus={() => setFocus(d)}
-                    className={`relative flex h-10 flex-col items-center justify-center rounded-lg text-[13px] outline-none transition focus-visible:ring-2 focus-visible:ring-emerald-500 sm:h-9 ${
-                      on ? 'bg-emerald-600 font-bold text-white' : enabled ? 'font-medium text-slate-800 hover:bg-emerald-50' : 'cursor-not-allowed text-slate-300'
+                    className={`relative flex h-10 flex-col items-center justify-center rounded-lg text-[13px] outline-none transition focus-visible:ring-2 focus-visible:ring-[#23B33A] sm:h-9 ${
+                      on ? `${gradientFill} font-bold shadow-sm` : enabled ? 'font-medium text-slate-800 hover:bg-emerald-50' : 'cursor-not-allowed text-slate-300'
                     } ${d === today && !on ? 'ring-1 ring-inset ring-emerald-400' : ''}`}
                   >
                     {Number(d.slice(8))}
