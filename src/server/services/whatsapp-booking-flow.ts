@@ -52,7 +52,17 @@ export interface WizardState {
   remindedAt?: number;
   /** The patient message (createdAt ms) the reminder cycle belongs to. */
   reminderFor?: number;
+  /** Dates the patient said they cannot come ("Monday se Wednesday tak nahi"). */
+  excludedDates?: string[];
+  /** Only suggest dates from this day on (set by "busy till Wednesday"). */
+  after?: string;
+  /** Preferred part of the day ("Thursday morning"). */
+  partOfDay?: PartOfDay;
+  /** The booking was paused for a side question; the next reply may be "yes, continue". */
+  paused?: boolean;
 }
+
+export type PartOfDay = 'morning' | 'afternoon' | 'evening';
 
 export interface FlowDepartment {
   id: string;
@@ -83,8 +93,21 @@ export interface Extracted {
   date?: string;
   time?: string;
   isQuestion?: boolean;
+  /** A pick from the list we showed ("1st", "pehla wala", "second one"), 1-based. */
+  option?: number;
+  /** Dates (YYYY-MM-DD) the patient cannot come. */
+  unavailable?: string[];
+  /** The patient is busy until the day before this date (YYYY-MM-DD). */
+  notBefore?: string;
+  partOfDay?: PartOfDay;
+  /** None of the offered dates / times suit them. */
+  noneSuit?: boolean;
+  /** They want to stop booking. */
+  stop?: boolean;
+  /** A question in the same message that is not about the booking details (fee, address…). */
+  question?: string;
 }
-type Found = Extracted & { meridiem?: boolean };
+type Found = Extracted & { meridiem?: boolean; negated?: boolean };
 
 export interface FlowData {
   clinicName: string;
@@ -97,7 +120,20 @@ export interface FlowData {
   /** Optional AI extractor for messages the rules can't read. */
   /** The patient's upcoming scheduled appointments (for cancel / reschedule). */
   upcoming?(): Promise<UpcomingAppointment[]>;
-  extract?(message: string, hint: { today: string; departments: string[]; doctors: string[]; awaiting?: Field }): Promise<Extracted | null>;
+  extract?(message: string, hint: ExtractHint): Promise<Extracted | null>;
+}
+
+/** What the AI reader is told about the conversation so far. */
+export interface ExtractHint {
+  today: string;
+  departments: string[];
+  doctors: string[];
+  /** What we asked last. */
+  awaiting?: Field;
+  /** The numbered list we showed with that question, in order. */
+  offered?: string[];
+  /** Booking details already known (do not ask again). */
+  known?: string;
 }
 
 export interface UpcomingAppointment {
@@ -113,12 +149,13 @@ export interface UpcomingAppointment {
 }
 
 export type FlowResult =
-  | { kind: 'reply'; text: string; state: WizardState }
+  /** `aside`: a side question asked in the same message, to be answered before `text`. */
+  | { kind: 'reply'; text: string; state: WizardState; aside?: string }
   | { kind: 'exit'; text: string }
   /** Not about the booking — let the regular AI answer (state kept when given). */
   | { kind: 'release'; state?: WizardState }
   /** Book a new appointment — or move `state.targetId` when mode is 'reschedule'. */
-  | { kind: 'book'; state: WizardState }
+  | { kind: 'book'; state: WizardState; aside?: string }
   | { kind: 'cancel'; state: WizardState };
 
 export const WIZARD_TTL_MS = 30 * 60 * 1000;
@@ -189,6 +226,49 @@ const isCancel = (t: string) =>
 const looksLikeQuestion = (raw: string) =>
   /\?\s*$/.test(raw) || /^(what|how|where|when|which|why|who|is|are|do|does|can|kya|kab|kaha|kahan|kitna|kitne|kaise)\b/i.test(raw.trim());
 
+/** Clinic-information words that make a message (also) a question: "…and tell me your fees". */
+const INFO_ASK = /(?<!\p{L})(?:fees?|charges?|price|cost|kitna|kitni|kitne|kiti|address|location|located|where|kahan|kaha|kuthe|parking|timings?|फी|शुल्क|पत्ता|कुठे|कहाँ|कहां|पार्किंग)(?!\p{L})/iu;
+
+/** "not", "nahi", "nako", "can't", "busy", "नाही"… — the patient rules a date out. */
+const NEGATION =
+  /(?<!\p{L})(?:not|nahi|nahin|nahee|nai|nhi|nako|nko|cannot|can't|cant|unavailable|busy|won't|wont|don't|dont|impossible|jamnar|नाही|नहीं|नही|नको|व्यस्त|जमणार)(?!\p{L})/iu;
+
+/** Clauses of a message, so "Monday nahi, Thursday chalega" reads as two statements. */
+const CLAUSE_SPLIT = /[,;!?\n]|\.(?!\d)|\s(?:but|however|instead|lekin|magar|balki|पण|लेकिन|मगर|बल्कि)\s/iu;
+
+/** Words between two dates that make them a range: "Monday se Wednesday tak", "Mon to Wed". */
+const RANGE_JOIN = /^\s*(?:se|to|till|until|upto|up to|through|thru|-|–|pasun|paasun|te|से|ते|पासून)\s*$/iu;
+
+const NONE_SUIT =
+  /(none of (?:these|them|those|the above)|neither|none (?:work|works|suit|suits)|koi (?:bhi )?(?:nahi|nahin) (?:chalega|chalegi|hoga|jamega)|inme se koi (?:bhi )?nahi|yapaiki (?:ek|kuthl)\w*hi nahi|ekhi nahi|एकही नाही|कोई भी नहीं|इनमें से कोई नहीं)/iu;
+
+const ORDINAL_WORDS: Record<string, number> = {
+  first: 1, pehla: 1, pehli: 1, pehle: 1, pahla: 1, pahli: 1, pahila: 1, pahili: 1, pahile: 1, पहला: 1, पहली: 1, पहिला: 1, पहिली: 1, पहले: 1,
+  second: 2, dusra: 2, doosra: 2, dusri: 2, doosri: 2, dusre: 2, dusara: 2, dusari: 2, दूसरा: 2, दूसरी: 2, दुसरा: 2, दुसरी: 2,
+  third: 3, teesra: 3, tisra: 3, teesri: 3, tisri: 3, tisara: 3, tisari: 3, तीसरा: 3, तीसरी: 3, तिसरा: 3, तिसरी: 3,
+  fourth: 4, chautha: 4, chauthi: 4, chotha: 4, चौथा: 4, चौथी: 4,
+  fifth: 5, panchva: 5, pachva: 5, pachvi: 5, पाचवा: 5, पांचवा: 5, पाँचवा: 5,
+};
+const OPTION_FILLER = new Set(
+  'option opt no no. number num # one wala wali wale vala vali waala waali chalega chalegi chalel please pls plz the i want take pick choose select ok okay la ko is it that will go with वाला वाली वाले चालेल चलेगा'.split(' '),
+);
+
+/** A pick from a numbered list: "2", "2️⃣", "option 2", "1st", "first one", "pehla wala", "दुसरा". */
+export function optionNumber(input: string): number | null {
+  const toks = input
+    .trim()
+    .toLowerCase()
+    .replace(/[!,.)?।]+/g, ' ')
+    .split(/\s+/)
+    .filter((t) => t && !OPTION_FILLER.has(t));
+  if (toks.length !== 1) return null;
+  const t = toks[0].replace(/️?⃣$/, '');
+  if (/^\d{1,2}$/.test(t)) return Number(t) || null;
+  const m = /^(\d{1,2})(?:st|nd|rd|th)$/.exec(t);
+  if (m) return Number(m[1]) || null;
+  return ORDINAL_WORDS[t] ?? null;
+}
+
 // ── formatting ───────────────────────────────────────────────────────
 
 export function drName(n: string): string {
@@ -220,8 +300,8 @@ function dayLabel(d: string, today: string, lang: Lang): string {
 /** Picks a numbered option ("2", "2️⃣", "option 2") or a fuzzy label match. */
 export function pickOption<T>(input: string, items: T[], label: (x: T) => string): T | null {
   const t = input.trim().toLowerCase();
-  const n = /^(?:option\s*|no\.?\s*)?(\d{1,2})(?:️?⃣)?\.?$/.exec(t);
-  if (n) return items[Number(n[1]) - 1] ?? null;
+  const n = optionNumber(t);
+  if (n !== null) return items[n - 1] ?? null;
   const clean = (s: string) => s.toLowerCase().replace(/^dr\.?\s*/, '').replace(/[^a-z0-9ऀ-ॿ ]/g, ' ').replace(/\s+/g, ' ').trim();
   const q = clean(t);
   if (q.length < 2) return null;
@@ -266,6 +346,40 @@ export function parseDate(input: string, today: string): string | null {
     if (mi >= 0) return build(m[3] ? Number(m[3]) : ty, mi + 1, Number(m[2]));
   }
   return null;
+}
+
+const DATE_PATTERNS = [
+  /\b(?:day after tomorrow|parso|parson)\b/g,
+  /\b(?:today|aaj|tomorrow|tmrw|tmr|kal)\b/g,
+  /\b(?:next |this |coming )?(?:sunday|monday|tuesday|wednesday|thursday|friday|saturday)\b/g,
+  new RegExp(`\\b\\d{1,2}\\s*${MONTH_RE}(?:\\s*\\d{4})?\\b`, 'g'),
+  new RegExp(`\\b${MONTH_RE}\\s*\\d{1,2}(?:\\s*\\d{4})?\\b`, 'g'),
+  /\b\d{4}-\d{2}-\d{2}\b/g,
+  /\b\d{1,2}\/\d{1,2}(?:\/\d{2,4})?\b/g,
+];
+
+/** Every date mentioned in a piece of text, in reading order. */
+function findDates(text: string, today: string): Array<{ text: string; date: string; start: number; end: number }> {
+  const hits: Array<{ text: string; date: string; start: number; end: number }> = [];
+  for (const re of DATE_PATTERNS) {
+    for (const m of text.matchAll(re)) {
+      const start = m.index ?? 0;
+      const end = start + m[0].length;
+      if (hits.some((h) => start < h.end && end > h.start)) continue; // "day after tomorrow" beats "tomorrow"
+      const date = parseDate(m[0].trim(), today);
+      if (date) hits.push({ text: m[0], date, start, end });
+    }
+  }
+  return hits.sort((a, b) => a.start - b.start);
+}
+
+/** Every day from `a` to `b`; weekdays wrap ("Friday to Monday"). At most a month. */
+function expandRange(a: string, b: string): string[] {
+  let end = b;
+  while (end < a) end = addDays(end, 7);
+  const out: string[] = [];
+  for (let d = a; d <= end && out.length < 31; d = addDays(d, 1)) out.push(d);
+  return out;
 }
 
 // Time-of-day and "o'clock" words in English, Hindi/Hinglish and Marathi (Roman + Devanagari).
@@ -320,7 +434,8 @@ export function matchSlot(time: string, slots: string[], hadMeridiem: boolean): 
 const STOP_WORDS = new Set(
   (
     "hi hello hey hii hlo namaste good morning evening afternoon i im i'm want wanna would like to book booking an a appointment appointments appt for my me mine name is am age aged years year yrs yr old please pls plz the patient with dr doctor doc and at on of in tomorrow today day " +
-    'mera meri mujhe naam nam name hai hain hu hoon hun main mai aur or evam tatha umar umr uma umer umra ummar saal sal sala ka ki ke ko se karna krna karni karwani karani chahiye chaiye ji haan ha department dept consult consultation visit sir madam mam ok okay yes thanks thank you slot time date check checkup need get'
+    'mera meri mujhe naam nam name hai hain hu hoon hun main mai aur or evam tatha umar umr uma umer umra ummar saal sal sala ka ki ke ko se karna krna karni karwani karani chahiye chaiye ji haan ha department dept consult consultation visit sir madam mam ok okay yes thanks thank you slot time date check checkup need get ' +
+    'nahi nahin nhi not available busy tak se me hu free also actually instead aahe ahe pahije hava havi'
   ).split(/\s+/),
 );
 
@@ -342,23 +457,30 @@ export function extractRules(raw: string, ctx: { today: string; departments: Flo
     if (m && fn(m)) rest = rest.replace(m[0], ' ');
   };
 
-  // Dates
-  const datePatterns = [
-    /\b(day after tomorrow|parso|parson)\b/,
-    /\b(today|aaj|tomorrow|tmrw|tmr|kal)\b/,
-    /\b(?:next |this |coming )?(sunday|monday|tuesday|wednesday|thursday|friday|saturday)\b/,
-    new RegExp(`\\b\\d{1,2}\\s*${MONTH_RE}(?:\\s*\\d{4})?\\b`),
-    new RegExp(`\\b${MONTH_RE}\\s*\\d{1,2}(?:\\s*\\d{4})?\\b`),
-    /\b\d{4}-\d{2}-\d{2}\b/,
-    /\b\d{1,2}\/\d{1,2}(?:\/\d{2,4})?\b/,
-  ];
-  for (const re of datePatterns) {
-    if (out.date) break;
-    take(re, (m) => {
-      const d = parseDate(m[0].trim(), ctx.today);
-      if (d) out.date = d;
-      return Boolean(d);
-    });
+  // Dates, clause by clause: a clause with "nahi / not / busy" rules its dates
+  // out ("Monday se Wednesday tak me available nahi hu" → Mon, Tue, Wed are
+  // excluded, not booked); otherwise the first date mentioned is the wish.
+  const lowered = rest.trim();
+  for (const clause of lowered.split(CLAUSE_SPLIT)) {
+    if (!clause?.trim()) continue;
+    const found = findDates(clause, ctx.today);
+    if (!found.length) continue;
+    for (const f of found) rest = rest.replace(f.text, ' ');
+    if (NEGATION.test(clause)) {
+      out.negated = true;
+      const [a, b] = found;
+      const between = b ? clause.slice(a.end, b.start) : '';
+      const isRange = Boolean(b) && (RANGE_JOIN.test(between) || (/\bbetween\b/.test(clause.slice(0, a.start)) && /^\s*and\s*$/.test(between)));
+      if (isRange) {
+        const span = expandRange(a.date, b.date);
+        out.unavailable = [...(out.unavailable ?? []), ...span];
+        out.notBefore = addDays(span[span.length - 1], 1);
+      } else {
+        out.unavailable = [...(out.unavailable ?? []), ...found.map((f) => f.date)];
+      }
+    } else if (!out.date) {
+      out.date = found[0].date;
+    }
   }
 
   // Times (need am/pm, a colon, or a time-of-day / o'clock word, so "26" stays an age)
@@ -384,6 +506,15 @@ export function extractRules(raw: string, ctx: { today: string; departments: Flo
       return Boolean(tm);
     });
   }
+  // A part of the day without a clock time: "Thursday morning", "kal shaam".
+  rest = rest.replace(/\bgood\s+(?:morning|afternoon|evening|night)\b/g, ' ');
+  if (!out.time) {
+    if (hasWord(rest, MORNING_WORDS)) out.partOfDay = 'morning';
+    else if (hasWord(rest, AFTERNOON_WORDS)) out.partOfDay = 'afternoon';
+    else if (hasWord(rest, EVENING_WORDS) || hasWord(rest, NIGHT_WORDS)) out.partOfDay = 'evening';
+  }
+  rest = rest.replace(new RegExp(`(?<!\\p{L})(?:${PERIOD_WORDS})(?!\\p{L})`, 'giu'), ' ');
+  if (NONE_SUIT.test(raw)) out.noneSuit = true;
 
   // Doctor by name. "Dr X"/"doctor X" marks it explicitly; without the
   // marker a name only counts when we're not asking for the patient's name
@@ -449,7 +580,8 @@ export function extractRules(raw: string, ctx: { today: string; departments: Flo
     out.name = titleCase(nameWords.join(' '));
   }
 
-  out.isQuestion = looksLikeQuestion(raw);
+  if (INFO_ASK.test(raw)) out.question = raw.trim();
+  out.isQuestion = looksLikeQuestion(raw) || Boolean(out.question);
   return out;
 }
 
@@ -487,7 +619,24 @@ const T = {
   timeTaken: { en: (t: string) => `${t} isn't available. `, hi: (t: string) => `${t} khaali nahi hai. ` },
   cancelled: { en: 'No problem, I have stopped the booking. 🙏 Just message me whenever you want to book.', hi: 'Koi baat nahi, booking rok di hai. 🙏 Jab bhi appointment chahiye, message kar dijiye.' },
   noDoctors: { en: "Sorry, online booking isn't available right now. Our team will help you shortly. 🙏", hi: 'Maaf kijiye, abhi online booking available nahi hai. Hamari team jaldi aapki madad karegi. 🙏' },
-  didntGet: { en: "Sorry, I didn't quite get that. ", hi: 'Maaf kijiye, samajh nahi aaya. ' },
+  didntGet: { en: 'Just to be sure I get this right — ', hi: 'Bas sahi samajhne ke liye — ' },
+  skipAfter: {
+    en: (d: string) => `No problem! 😊 I'll check the next available dates after ${d}. `,
+    hi: (d: string) => `Koi baat nahi! 😊 ${d} ke baad ki available dates dekhte hain. `,
+  },
+  skipSome: {
+    en: (d: string) => `No problem! 😊 I'll leave out ${d}. `,
+    hi: (d: string) => `Koi baat nahi! 😊 ${d} chhod dete hain. `,
+  },
+  preferDates: {
+    en: (list: string) => `Would you prefer ${list}?`,
+    hi: (list: string) => `${list} — kaunsa din theek rahega?`,
+  },
+  changed: { en: (what: string) => `Sure! 😊 I'll change it to *${what}*. `, hi: (what: string) => `Zaroor! 😊 *${what}* kar dete hain. ` },
+  noPart: {
+    en: (p: string) => `There are no ${p} slots that day, but these are free. `,
+    hi: (p: string) => `Us din ${p} ka koi slot khaali nahi hai, yeh time available hain. `,
+  },
   past: { en: 'That date has already passed. ', hi: 'Woh date nikal chuki hai. ' },
   noUpcoming: {
     en: "I couldn't find any upcoming appointment booked from this number. 🤔 Would you like to book a new one? Just say *book appointment*.",
@@ -540,10 +689,43 @@ function doctorLine(d: FlowDoctor, i: number, withSpec: boolean): string {
   return `${num(i)} *${drName(d.name)}*${meta ? ` — ${meta}` : ''}`;
 }
 
-/** Applies extracted fields to the state; returns whether anything new was learned. */
-function apply(s: WizardState, ex: Found, ctx: Ctx, today: string): { learned: boolean; note: string } {
+const PART_NAMES: Record<Lang, Record<PartOfDay, string>> = {
+  en: { morning: 'morning', afternoon: 'afternoon', evening: 'evening' },
+  hi: { morning: 'subah', afternoon: 'dopahar', evening: 'shaam' },
+};
+const inPart = (t: string, p: PartOfDay) => (p === 'morning' ? t < '12:00' : p === 'afternoon' ? t >= '12:00' && t < '16:00' : t >= '16:00');
+const isoDate = (d?: string) => Boolean(d && /^\d{4}-\d{2}-\d{2}$/.test(d));
+const orList = (items: string[], lang: Lang) =>
+  items.length <= 1 ? items.join('') : `${items.slice(0, -1).join(', ')} ${lang === 'hi' ? 'ya' : 'or'} ${items[items.length - 1]}`;
+
+/**
+ * Applies extracted fields to the state. `learned`: anything new; `note`: a
+ * lead-in for the reply ("No problem! I'll leave out Monday."); `skipped`:
+ * the patient ruled dates out, so the next date question offers alternatives.
+ */
+function apply(s: WizardState, ex: Found, ctx: Ctx, today: string): { learned: boolean; note: string; skipped: boolean } {
   let learned = false;
   let note = '';
+  let skipped = false;
+
+  // Dates the patient cannot come — or "none of these suit me".
+  const unavailable = (ex.unavailable ?? []).filter((d) => isoDate(d) && d >= today);
+  if (ex.noneSuit && s.awaiting === 'date' && s.options?.length) unavailable.push(...s.options.filter(isoDate));
+  if (ex.noneSuit && s.awaiting === 'time' && s.date) unavailable.push(s.date);
+  const notBefore = isoDate(ex.notBefore) && ex.notBefore! > today ? ex.notBefore : undefined;
+  if (unavailable.length || notBefore) {
+    s.excludedDates = Array.from(new Set([...(s.excludedDates ?? []), ...unavailable])).sort();
+    if (notBefore && (!s.after || notBefore > s.after)) s.after = notBefore;
+    if (s.date && (s.excludedDates.includes(s.date) || (s.after && s.date < s.after))) {
+      s.date = undefined;
+      s.time = undefined;
+    }
+    note += notBefore
+      ? T.skipAfter[s.lang](dayLabel(addDays(notBefore, -1), today, s.lang))
+      : T.skipSome[s.lang](orList(Array.from(new Set(unavailable)).sort().map((d) => dayLabel(d, today, s.lang)), s.lang).replace(/ or | ya /, s.lang === 'hi' ? ' aur ' : ' and '));
+    skipped = true;
+    learned = true;
+  }
   if (ex.name && ex.name !== s.name) {
     s.name = ex.name;
     learned = true;
@@ -555,6 +737,8 @@ function apply(s: WizardState, ex: Found, ctx: Ctx, today: string): { learned: b
   if (ex.department) {
     const dep = pickOption(ex.department, ctx.departments, (d) => d.name);
     if (dep && dep.id !== s.departmentId) {
+      // "Actually, I want Dental instead" — only that choice changes; name and age stay.
+      if (s.departmentId) note += T.changed[s.lang](dep.name);
       s.departmentId = dep.id;
       s.departmentName = dep.name;
       if (s.doctorId && !ctx.doctors.find((d) => d.id === s.doctorId)?.departmentIds.includes(dep.id)) {
@@ -568,6 +752,7 @@ function apply(s: WizardState, ex: Found, ctx: Ctx, today: string): { learned: b
   if (ex.doctor && !ex.doctor.startsWith('?')) {
     const doc = pickOption(ex.doctor, doctorsIn(ctx, s), (d) => d.name) ?? pickOption(ex.doctor, ctx.doctors, (d) => d.name);
     if (doc && doc.id !== s.doctorId) {
+      if (s.doctorId && !note) note += T.changed[s.lang](drName(doc.name));
       setDoctor(s, ctx, doc);
       learned = true;
     }
@@ -584,9 +769,11 @@ function apply(s: WizardState, ex: Found, ctx: Ctx, today: string): { learned: b
       learned = true;
     }
   }
-  if (ex.date) {
-    if (ex.date < today) note = T.past[s.lang];
+  if (ex.date && !unavailable.includes(ex.date)) {
+    if (ex.date < today) note += T.past[s.lang];
     else if (ex.date !== s.date) {
+      // Asking for a day they ruled out earlier means they changed their mind.
+      if (s.excludedDates?.includes(ex.date)) s.excludedDates = s.excludedDates.filter((d) => d !== ex.date);
       s.date = ex.date;
       s.time = undefined;
       learned = true;
@@ -596,13 +783,18 @@ function apply(s: WizardState, ex: Found, ctx: Ctx, today: string): { learned: b
     s.wantedTime = ex.meridiem ? ex.time : `${ex.time}?`;
     learned = true;
   }
-  return { learned, note };
+  if (ex.partOfDay && ex.partOfDay !== s.partOfDay) {
+    s.partOfDay = ex.partOfDay;
+    learned = true;
+  }
+  return { learned, note, skipped };
 }
 
 /** Reads an answer to the list we just showed ("2", "2️⃣", or a label). */
 function answerFromOptions(s: WizardState, raw: string, ctx: Ctx): Found | null {
   if (!s.awaiting || !s.options?.length) return null;
-  const isNumber = /^\s*(?:option\s*|no\.?\s*)?\d{1,2}(?:️?⃣)?\.?\s*$/i.test(raw);
+  // "2", "2️⃣", "option 2", "1st", "first one", "pehla wala", "दुसरा".
+  const isNumber = optionNumber(raw) !== null;
   switch (s.awaiting) {
     case 'department': {
       const list = s.options.map((id) => ctx.departments.find((d) => d.id === id)).filter((d): d is FlowDepartment => Boolean(d));
@@ -632,8 +824,12 @@ function answerFromOptions(s: WizardState, raw: string, ctx: Ctx): Found | null 
   }
 }
 
-async function nextDates(data: FlowData, doctorId: string, count: number): Promise<string[]> {
-  return (await data.availability(doctorId, data.today, DATE_LOOKAHEAD_DAYS)).filter((d) => d.slots.length).slice(0, count).map((d) => d.date);
+/** The next free days, skipping days the patient ruled out and preferring their part of the day. */
+async function nextDates(data: FlowData, s: WizardState, count: number): Promise<string[]> {
+  const from = s.after && s.after > data.today ? s.after : data.today;
+  const days = (await data.availability(s.doctorId!, from, DATE_LOOKAHEAD_DAYS)).filter((d) => d.slots.length && !s.excludedDates?.includes(d.date));
+  const part = s.partOfDay ? days.filter((d) => d.slots.some((t) => inPart(t, s.partOfDay!))) : [];
+  return (part.length ? part : days).slice(0, count).map((d) => d.date);
 }
 
 function slotList(slots: string[], lang: Lang): { text: string; shown: string[] } {
@@ -652,9 +848,9 @@ function slotList(slots: string[], lang: Lang): { text: string; shown: string[] 
 }
 
 /** Department list (only when configured) or doctor list, worded for chat. */
-function chooser(s: WizardState, ctx: Ctx): { field: Field; question: string; list: string; options: string[] } {
+function chooser(s: WizardState, ctx: Ctx, greet = true): { field: Field; question: string; list: string; options: string[] } {
   const L = s.lang;
-  const fn = firstName(s.name);
+  const fn = greet ? firstName(s.name) : '';
   if (needsDepartment(ctx) && !s.departmentId) {
     // Each department with its doctors, so patients can pick either.
     const list = ctx.departments
@@ -676,9 +872,10 @@ function chooser(s: WizardState, ctx: Ctx): { field: Field; question: string; li
 }
 
 /** Decides what to ask next — or books — from everything known so far. */
-async function respond(s: WizardState, ctx: Ctx, data: FlowData, opener: string, combined: boolean): Promise<FlowResult> {
+async function respond(s: WizardState, ctx: Ctx, data: FlowData, opener: string, combined: boolean, skipped = false): Promise<FlowResult> {
   const L = s.lang;
-  const fn = firstName(s.name);
+  // After a lead-in ("No problem! …") a second "Okay Riya!" reads oddly.
+  const fn = opener ? '' : firstName(s.name);
 
   if (!ctx.doctors.length) return { kind: 'exit', text: T.noDoctors[L] };
 
@@ -700,7 +897,7 @@ async function respond(s: WizardState, ctx: Ctx, data: FlowData, opener: string,
   if (!s.name || !s.age) {
     const ask = !s.name && !s.age ? T.askBoth[L] : !s.name ? T.askName[L] : T.askAge[L](fn);
     if (combined && !s.doctorId) {
-      const c = chooser(s, ctx);
+      const c = chooser(s, ctx, !opener);
       const q = c.question.replace(/^(Okay|Theek hai)[^,]*,\s*/, '');
       return {
         kind: 'reply',
@@ -712,14 +909,22 @@ async function respond(s: WizardState, ctx: Ctx, data: FlowData, opener: string,
   }
 
   if (!s.doctorId) {
-    const c = chooser(s, ctx);
+    const c = chooser(s, ctx, !opener);
     return { kind: 'reply', text: `${opener}${c.question}\n\n${c.list}`, state: { ...s, awaiting: c.field, options: c.options } };
   }
 
   const doc = drName(s.doctorName!);
 
   if (!s.date) {
-    const next = await nextDates(data, s.doctorId, 3);
+    const next = await nextDates(data, s, 3);
+    if (next.length && skipped) {
+      // "Monday se Wednesday tak nahi" → "…after Wednesday. Would you prefer Thu or Fri?"
+      return {
+        kind: 'reply',
+        text: `${opener}${auto}${T.preferDates[L](orList(next.map((d) => `*${dayLabel(d, data.today, L)}*`), L))}`,
+        state: { ...s, awaiting: 'date', options: next },
+      };
+    }
     if (!next.length) {
       return { kind: 'reply', text: `${opener}${T.noneSoon[L](doc)}\n\n${chooser({ ...s, doctorId: undefined }, ctx).list}`, state: { ...s, doctorId: undefined, doctorName: undefined, awaiting: 'doctor', options: doctorsIn(ctx, s).map((d) => d.id) } };
     }
@@ -733,7 +938,7 @@ async function respond(s: WizardState, ctx: Ctx, data: FlowData, opener: string,
   const [day] = await data.availability(s.doctorId, s.date, 1);
   const slots = day?.slots ?? [];
   if (!slots.length) {
-    const next = await nextDates(data, s.doctorId, 3);
+    const next = await nextDates(data, s, 3);
     const text = `${opener}${auto}${T.noDate[L](doc, dayLabel(s.date, data.today, L))}${next.length ? T.otherDate[L](next.map((d) => dayLabel(d, data.today, L)).join(', ')) : ` ${T.noneSoon[L](doc)}`}`;
     return { kind: 'reply', text, state: { ...s, date: undefined, awaiting: 'date', options: next } };
   }
@@ -747,7 +952,14 @@ async function respond(s: WizardState, ctx: Ctx, data: FlowData, opener: string,
     lead += T.timeTaken[L](prettyTime12(wanted));
   }
 
-  const list = slotList(slots, L);
+  // "Thursday morning" → only the morning slots (all of them when there are none).
+  let shown = slots;
+  if (s.partOfDay) {
+    const part = slots.filter((t) => inPart(t, s.partOfDay!));
+    if (part.length) shown = part;
+    else lead += T.noPart[L](PART_NAMES[L][s.partOfDay]);
+  }
+  const list = slotList(shown, L);
   return {
     kind: 'reply',
     text: `${lead}${T.askTime[L](doc, dayLabel(s.date, data.today, L))}\n\n${list.text}\n\n${T.pickTime[L]}`,
@@ -777,7 +989,10 @@ async function extractAll(raw: string, s: WizardState, ctx: Ctx, data: FlowData,
   // partly read, the AI reads the whole message so nothing is asked twice.
   const nativeScript = /(?![a-z])\p{L}/iu.test(raw);
   const moreToRead = wordCount >= 3 && foundCount <= 1;
-  const useAi = Boolean(data.extract) && (patientStep || first || nativeScript || moreToRead || (awaitedMissing && !rules.isQuestion));
+  // Ruling days out, or a question riding along with booking details, needs the
+  // meaning, not keywords: "Monday is not a problem" is not "not Monday".
+  const nuanced = NEGATION.test(raw) || Boolean(rules.question && foundCount) || Boolean(rules.noneSuit);
+  const useAi = Boolean(data.extract) && (patientStep || first || nativeScript || moreToRead || nuanced || (awaitedMissing && !rules.isQuestion));
   if (!useAi) return rules;
 
   const ai = await data
@@ -786,9 +1001,17 @@ async function extractAll(raw: string, s: WizardState, ctx: Ctx, data: FlowData,
       departments: ctx.departments.map((d) => d.name),
       doctors: ctx.doctors.map((d) => `${drName(d.name)}${d.specialization ? ` (${d.specialization})` : ''}`),
       awaiting: s.awaiting,
+      offered: offeredLabels(s, ctx, data.today),
+      known: knownDetails(s, data.today),
     })
     .catch(() => null);
   if (!ai) return rules;
+
+  // "1st" / "pehla wala" read by the AI as a pick from the list we showed.
+  if (ai.option && s.options?.length) {
+    const picked = answerFromOptions(s, String(ai.option), ctx);
+    if (picked) return { ...picked, question: ai.question || undefined, isQuestion: Boolean(ai.question) };
+  }
 
   const merged: Found = { ...rules };
   const validName = (n?: string) => Boolean(n) && /\p{L}/u.test(n!) && n!.length <= 60;
@@ -798,13 +1021,94 @@ async function extractAll(raw: string, s: WizardState, ctx: Ctx, data: FlowData,
   if (validAge(ai.age)) merged.age = String(Number(ai.age));
   if (!merged.department && ai.department) merged.department = ai.department;
   if ((!merged.doctor || merged.doctor.startsWith('?')) && ai.doctor) merged.doctor = ai.doctor.replace(/\s*\(.*\)$/, '');
-  if (!merged.date && ai.date && /^\d{4}-\d{2}-\d{2}$/.test(ai.date)) merged.date = ai.date;
+  const aiDates = (ai.unavailable ?? []).filter(isoDate);
+  if (nuanced) {
+    // The AI judges what was ruled out and what was asked for.
+    merged.unavailable = aiDates;
+    merged.notBefore = isoDate(ai.notBefore) ? ai.notBefore : undefined;
+    merged.date = isoDate(ai.date) && !aiDates.includes(ai.date!) ? ai.date : undefined;
+    merged.noneSuit = Boolean(ai.noneSuit);
+    merged.question = ai.question?.trim() || undefined;
+  } else {
+    if (!merged.date && isoDate(ai.date)) merged.date = ai.date;
+    if (aiDates.length) merged.unavailable = Array.from(new Set([...(merged.unavailable ?? []), ...aiDates]));
+    if (!merged.notBefore && isoDate(ai.notBefore)) merged.notBefore = ai.notBefore;
+    merged.noneSuit = Boolean(merged.noneSuit || ai.noneSuit);
+    if (!merged.question && ai.question?.trim()) merged.question = ai.question.trim();
+  }
+  if (merged.date && merged.unavailable?.includes(merged.date)) merged.date = undefined;
   if (!merged.time && ai.time && /^\d{2}:\d{2}$/.test(ai.time)) {
     merged.time = ai.time;
     merged.meridiem = true;
   }
-  merged.isQuestion = Boolean(rules.isQuestion || ai.isQuestion);
+  if (!merged.partOfDay && ai.partOfDay && ['morning', 'afternoon', 'evening'].includes(ai.partOfDay)) merged.partOfDay = ai.partOfDay;
+  if (ai.stop) merged.stop = true;
+  merged.isQuestion = Boolean(rules.isQuestion || ai.isQuestion || merged.question);
   return merged;
+}
+
+/** The labels of the numbered list we showed last, in order (for the AI reader). */
+function offeredLabels(s: WizardState, ctx: Ctx, today: string): string[] | undefined {
+  if (!s.options?.length) return undefined;
+  switch (s.awaiting) {
+    case 'department':
+      return s.options.map((id) => ctx.departments.find((d) => d.id === id)?.name ?? id);
+    case 'doctor':
+    case 'patient':
+      return s.options.map((id) => {
+        const d = ctx.doctors.find((x) => x.id === id);
+        return d ? drName(d.name) : id;
+      });
+    case 'date':
+      return s.options.map((d) => `${d} (${dayLabel(d, today, 'en')})`);
+    case 'time':
+      return s.options.map((t) => `${t} (${prettyTime12(t)})`);
+    default:
+      return undefined;
+  }
+}
+
+/** What the patient already told us, in one line. Also used by the main AI while a booking is paused. */
+export function knownDetails(s: WizardState, today: string): string {
+  return [
+    s.name ? `patient ${s.name}` : '',
+    s.age ? `age ${s.age}` : '',
+    s.departmentName ? `department ${s.departmentName}` : '',
+    s.doctorName ? `doctor ${drName(s.doctorName)}` : '',
+    s.date ? `date ${s.date} (${dayLabel(s.date, today, 'en')})` : '',
+    s.partOfDay ? `prefers the ${s.partOfDay}` : '',
+    s.excludedDates?.length ? `cannot come on ${s.excludedDates.join(', ')}` : '',
+    s.after ? `busy until before ${s.after}` : '',
+  ]
+    .filter(Boolean)
+    .join('; ');
+}
+
+/** What we were waiting for when the booking paused, as a question to ask again. */
+export function pendingQuestion(s: WizardState): string {
+  switch (s.awaiting) {
+    case 'patient':
+      return s.name ? "the patient's age" : "the patient's name and age";
+    case 'department':
+      return 'which department they would like';
+    case 'doctor':
+      return 'which doctor they would like to see';
+    case 'date':
+      return 'which date suits them';
+    case 'time':
+      return 'which time slot suits them';
+    case 'appointment':
+      return 'which appointment they mean';
+    case 'confirm_cancel':
+      return 'whether to go ahead and cancel the appointment';
+    default:
+      return 'whether to continue the booking';
+  }
+}
+
+/** Attaches a side question (fee, address…) asked in the same message as booking details. */
+function withAside(r: FlowResult, ex: Found): FlowResult {
+  return ex.question && (r.kind === 'reply' || r.kind === 'book') ? { ...r, aside: ex.question } : r;
 }
 
 // ── cancel / reschedule an existing appointment ─────────────────────
@@ -879,9 +1183,10 @@ export function newWizard(lang: Lang = 'en', now = Date.now()): WizardState {
 export async function startWizard(data: FlowData, message = '', now = Date.now()): Promise<FlowResult> {
   const ctx = await loadCtx(data);
   const s = newWizard(detectLang(message), now);
-  if (message) apply(s, await extractAll(message, s, ctx, data, true), ctx, data.today);
+  const ex: Found = message ? await extractAll(message, s, ctx, data, true) : {};
+  const { skipped } = apply(s, { ...ex, noneSuit: false }, ctx, data.today);
   const rich = Boolean(s.date || s.doctorId || s.departmentId || s.wantedTime);
-  return respond(s, ctx, data, '', rich);
+  return withAside(await respond(s, ctx, data, '', rich, skipped), ex);
 }
 
 /** Shows fresh times after the chosen slot was taken at the last moment. */
@@ -894,10 +1199,12 @@ export async function retryTime(state: WizardState, data: FlowData, reason: stri
 export async function advance(state: WizardState, input: string, data: FlowData, now = Date.now()): Promise<FlowResult> {
   const raw = input.trim();
   const afterReminder = Boolean(state.reminders);
+  // We answered a side question and invited them back ("shall we continue?").
+  const resumed = Boolean(state.paused);
   // The patient is back: the reminder cycle ends with this reply.
-  const s: WizardState = { ...state, updatedAt: now, lang: detectLang(raw, state.lang), reminders: undefined, remindedAt: undefined, reminderFor: undefined };
+  const s: WizardState = { ...state, updatedAt: now, lang: detectLang(raw, state.lang), reminders: undefined, remindedAt: undefined, reminderFor: undefined, paused: undefined };
 
-  if (afterReminder && s.awaiting !== 'appointment' && s.awaiting !== 'confirm_cancel') {
+  if ((afterReminder || resumed) && s.awaiting !== 'appointment' && s.awaiting !== 'confirm_cancel') {
     // "Yes" to "shall we continue?" → ask the pending question again; "no" → stop.
     if (NO_AFTER_REMINDER.test(raw) || NO_AFTER_REMINDER_NATIVE.test(raw)) {
       return { kind: 'exit', text: s.mode === 'reschedule' ? T.keepAppt[s.lang] : T.cancelled[s.lang] };
@@ -916,15 +1223,18 @@ export async function advance(state: WizardState, input: string, data: FlowData,
 
   const ctx = await loadCtx(data);
   const ex = await extractAll(raw, s, ctx, data, false);
-  const { learned, note } = apply(s, ex, ctx, data.today);
+  if (ex.stop) return { kind: 'exit', text: s.mode === 'reschedule' ? T.keepAppt[s.lang] : T.cancelled[s.lang] };
+  const { learned, note, skipped } = apply(s, ex, ctx, data.today);
 
   if (!learned && !note) {
-    // A side question ("what are your timings?") goes to the regular AI; booking resumes after.
-    if (ex.isQuestion) return { kind: 'release', state: s };
+    // A side question ("what are your timings?") goes to the regular AI, which
+    // answers it and invites them back; the booking resumes where it was.
+    if (ex.isQuestion) return { kind: 'release', state: { ...s, paused: true } };
     const invalid = s.invalid + 1;
     if (invalid >= MAX_INVALID) return { kind: 'release' };
     const again = await respond({ ...s, invalid }, ctx, data, T.didntGet[s.lang], false);
     return again.kind === 'reply' ? { ...again, state: { ...again.state, invalid } } : again;
   }
-  return respond({ ...s, invalid: 0 }, ctx, data, note, false);
+  // Details and a question in one message ("can't come Monday — and what's the fee?"): both are handled.
+  return withAside(await respond({ ...s, invalid: 0 }, ctx, data, note, false, skipped), ex);
 }

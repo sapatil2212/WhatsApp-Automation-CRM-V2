@@ -37,11 +37,14 @@ import {
   isBookingRequest,
   isCancelRequest,
   isRescheduleRequest,
+  knownDetails,
+  pendingQuestion,
   retryTime,
   startManage,
   startWizard,
   type FlowData,
   type FlowResult,
+  type WizardState,
 } from '@/server/services/whatsapp-booking-flow'
 
 
@@ -102,20 +105,58 @@ export function bookingFlowData(tenantId: string, clinic: any, contactName: stri
       }))
     },
     async extract(message, hint) {
-      const prompt = `Extract appointment booking details from a patient's WhatsApp message. It can be in any language or script (English, Hindi, Hinglish, Marathi in Devanagari or Roman letters, Gujarati, Tamil…) and may give several details at once.
-Time words: morning = subah/sakali/सकाळी/सुबह, afternoon = dopahar/dupari/दुपारी, evening = shaam/sandhyakali/संध्याकाळी, night = raat/ratri/रात्री; o'clock = baje/vajta/वाजता/बजे. Example: "1 december sakali 11 vajta" -> date 1 Dec, time "11:00"; "दुपारी 3 वाजता" -> "15:00".
-Today is ${hint.today} (YYYY-MM-DD). ${hint.awaiting ? `We just asked the patient for: ${hint.awaiting}.` : ''}
+      const weekdays = Array.from({ length: 14 }, (_, i) => {
+        const d = new Date(`${hint.today}T00:00:00Z`)
+        d.setUTCDate(d.getUTCDate() + i)
+        return `${WEEKDAYS[d.getUTCDay()]} ${d.toISOString().slice(0, 10)}`
+      }).join(', ')
+      const prompt = `You read one WhatsApp message from a patient who is booking a clinic appointment, and work out what they MEAN, using the conversation state below. The message can be in any language or script (English, Hindi, Hinglish, Marathi in Devanagari or Roman letters, Gujarati, Tamil…), short, informal, voice-typed or misspelt, and may say several things at once.
+
+Today is ${hint.today}. Next 14 days: ${weekdays}.
+${hint.awaiting ? `We just asked the patient for: ${hint.awaiting}.` : 'This is their first booking message.'}
+${hint.offered?.length ? `The numbered list we showed with that question:\n${hint.offered.map((o, i) => `${i + 1}. ${o}`).join('\n')}` : ''}
+${hint.known ? `Already known: ${hint.known}.` : ''}
 Departments: ${hint.departments.join(', ') || 'none'}
 Doctors: ${hint.doctors.join(', ')}
+
 Message: <<${message.slice(0, 500)}>>
-Return JSON only: {"name":"patient name or empty","age":"number or empty","department":"one of the departments or empty","doctor":"one of the doctors or empty","date":"YYYY-MM-DD or empty","time":"HH:MM 24h or empty","is_question":true|false}
-Use empty strings for anything not clearly stated. The message may be in any language or script, with typos. "name" is only the person's actual given/full name: never a label or filler word such as naam, name, mera, hai, aur, and, umar, age, saal. Example: "name swapnil aur uma 26" -> name "Swapnil", age "26". is_question is true when the message asks something unrelated to giving booking details.`
-      const res = await callLLM(prompt, { jsonMode: true, maxTokens: 300, temperature: 0, taskCriticality: 'basic', timeoutMs: 10_000, deadlineMs: 20_000 })
+
+How to read it:
+- A pick from the list ("1", "1st", "first one", "pehla wala", "dusra", "the second") -> "option" = its number. A name or time from the list may also be given as the value itself.
+- Days they CANNOT come go in "unavailable_dates", never in "date". "Monday se Wednesday tak me available nahi hu" / "not free Mon to Wed" / "somvar te budhvar jamnar nahi" -> every day of that range in unavailable_dates, and "not_before" = the day after the range. "Monday ko nahi aa sakta" -> just that Monday. A weekday means the one in the list we showed when there is one, else the next one.
+- "none of these work" / "koi bhi nahi chalega" -> "none_suit": true.
+- "date" only for a day they WANT. "time" only for a clock time they want (HH:MM 24h; "10 vajta chalel" -> "10:00" unless the list shows only an evening 10). A part of the day without a clock time -> "part_of_day": morning (subah/sakali/सकाळी/सुबह), afternoon (dopahar/dupari/दुपारी), evening (shaam/sandhyakali/संध्याकाळी/raat).
+- "Actually Dental instead" -> department "Dental": a change of mind replaces the earlier choice.
+- "question": the exact part of the message that asks something other than booking details (fee, address, parking, timings, services, "can I book for my child?"), else empty. Booking statements are not questions.
+- "stop": true only if they clearly want to stop booking now ("cancel booking", "rehne do", "nako").
+- "name" is only a person's actual name, never a label or filler (naam, name, mera, hai, aur, umar, age, saal). "name swapnil aur uma 26" -> name "Swapnil", age "26".
+
+Return JSON only:
+{"name":"","age":"","department":"one of the departments or empty","doctor":"one of the doctors or empty","option":0,"date":"YYYY-MM-DD or empty","unavailable_dates":[],"not_before":"YYYY-MM-DD or empty","time":"HH:MM or empty","part_of_day":"morning|afternoon|evening or empty","none_suit":false,"stop":false,"question":"","is_question":false}
+Use empty values for anything not clearly stated. is_question is true when the message asks anything that is not a booking detail.`
+      const res = await callLLM(prompt, { jsonMode: true, maxTokens: 400, temperature: 0, taskCriticality: 'basic', timeoutMs: 10_000, deadlineMs: 20_000 })
       if (!res.success) return null
       const j = parseJSONFromLLM<Record<string, unknown>>(res.text)
       if (!j) return null
-      const str = (v: unknown) => (typeof v === 'string' || typeof v === 'number' ? String(v).trim() : '') || undefined
-      return { name: str(j.name), age: str(j.age), department: str(j.department), doctor: str(j.doctor), date: str(j.date), time: str(j.time), isQuestion: j.is_question === true }
+      const str = (v: unknown) => (typeof v === 'string' || typeof v === 'number' ? normalizeDigits(String(v)).trim() : '') || undefined
+      const option = Number(j.option)
+      const part = str(j.part_of_day)
+      return {
+        name: str(j.name),
+        age: str(j.age),
+        department: str(j.department),
+        doctor: str(j.doctor),
+        option: Number.isInteger(option) && option > 0 && option <= 30 ? option : undefined,
+        date: str(j.date),
+        unavailable: Array.isArray(j.unavailable_dates) ? j.unavailable_dates.map(String).filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d)).slice(0, 31) : undefined,
+        notBefore: str(j.not_before),
+        time: str(j.time),
+        partOfDay: part === 'morning' || part === 'afternoon' || part === 'evening' ? part : undefined,
+        noneSuit: j.none_suit === true,
+        stop: j.stop === true,
+        question: str(j.question),
+        isQuestion: j.is_question === true || Boolean(str(j.question)),
+      }
     },
     async availability(doctorId, from, days) {
       const service = AppointmentService.create(db)
@@ -473,6 +514,8 @@ export async function processHealthcareAIMessage(options: {
   // doctor → date → free slot → confirm). Runs before the fast path / LLM so
   // patients who don't know doctors or departments get lists to choose from.
   const flowText = normalizeDigits(messageText)
+  /** A booking paused for a side question: the AI answers it, then invites the patient back. */
+  let pausedWizard: WizardState | null = null
   {
     const wizardActive = isActiveWizard(currentBookingState)
     const wantsCancel = !wizardActive && isCancelRequest(flowText)
@@ -486,15 +529,18 @@ export async function processHealthcareAIMessage(options: {
           : wantsReschedule
             ? await startManage(flow, 'reschedule', flowText)
             : await startWizard(flow, flowText)
-      const handled = await applyBookingFlowResult({ result, flow, tenantId, clinic, doctors, timings, contactId, conversationId, senderPhone, messageText, accessToken, phoneNumberId, lang })
+      const handled = await applyBookingFlowResult({ result, flow, tenantId, clinic, doctors, timings, services, faqs, contactId, conversationId, senderPhone, messageText, accessToken, phoneNumberId, lang })
       if (handled) return true
-      // Side question: the regular AI answers, the booking resumes on the next reply.
-      if (result.kind !== 'release' || !result.state) currentBookingState = {}
+      // Side question: the regular AI answers it and invites the patient back;
+      // the booking resumes from the same step on the next reply.
+      if (result.kind === 'release' && result.state) pausedWizard = result.state
+      currentBookingState = {}
     }
   }
 
   // ─── Step 3: Fast path — instant factual answers for clear English queries
-  if (lang.code === 'en' && lang.confidence === 'strong') {
+  // (not mid-booking: the AI below also brings the patient back to the pending step).
+  if (!pausedWizard && lang.code === 'en' && lang.confidence === 'strong') {
     const fastResult = tryFastPath(messageText, { clinic, aiSettings, timings, doctors, services, faqs, cachedAt: 0 }, !!isFirstInboundMessage)
     if (fastResult) {
       log.info('fast-path reply', { intent: fastResult.intent, ms: Date.now() - startTime })
@@ -675,6 +721,14 @@ ${patientApptsContext ? `Their upcoming appointments:\n${patientApptsContext}` :
 ${memoryLines.length ? `Already given in this chat (do not ask again):\n${memoryLines.join('\n')}` : ''}
 ${isFirstInboundMessage ? `\nThis is their first message ever. Welcome them warmly${aiSettings.greetingMessage ? ` in the spirit of: "${String(aiSettings.greetingMessage).replace(/"/g, "'").slice(0, 400)}"` : ''} and answer what they asked.` : ''}
 ${handoffPending ? '\nEarlier in this chat the patient asked for a team member and the team has been informed. Keep helping meanwhile; do not repeat the transfer message.' : ''}
+${pausedWizard ? `
+### BOOKING IN PROGRESS (paused for this message)
+The patient is in the middle of booking an appointment in this chat and just asked something else.
+Known so far: ${knownDetails(pausedWizard, todayIn(CLINIC_TIME_ZONE)) || 'nothing yet'}.
+We were waiting for: ${pendingQuestion(pausedWizard)}.
+1. Answer their message first, fully and only from the facts above (check the doctor's days and FREE SLOTS before saying a doctor is or isn't available).
+2. Then add ONE short, friendly line that brings them back to the booking by asking for ${pendingQuestion(pausedWizard)} again — in their language. Do not restart the booking, do not ask for anything already known, and never say the appointment is booked.
+3. detected_intent describes their question (timings, pricing, location, doctor_info, general_query…), not appointment_booking.` : ''}
 
 ${HANDOFF_RULES}
 ${escalationHints.length ? `- Phrases this clinic treats as "wants a person": ${escalationHints.slice(0, 20).join(', ')} — but only when the patient actually asks for one (watch for "no need", "nako", "nahi").` : ''}
@@ -730,7 +784,8 @@ Return ONLY this JSON object:
 
   // Update structured memory from the AI's booking details
   const details = openAIResult.booking_details
-  if (details && Object.values(details).some((v) => v)) {
+  // A paused guided booking keeps its own state; this legacy memory must not overwrite it.
+  if (!pausedWizard && details && Object.values(details).some((v) => v)) {
     if (details.patient_name) currentBookingState.patient_name = details.patient_name
     if (details.patient_age) currentBookingState.patient_age = normalizeDigits(String(details.patient_age))
     if (details.reason_for_visit) currentBookingState.reason_for_visit = details.reason_for_visit
@@ -777,13 +832,19 @@ Return ONLY this JSON object:
     await alertTeam({ tenantId, clinic, contactId, conversationId, userMessage: messageText, kind: 'emergency', customerLabel: contact?.name || `+${senderPhone}` })
   }
 
+  // Mid-booking: the answer already invites them back; the booking stays where it was.
+  if (pausedWizard) {
+    await reply(aiText, intent, openAIResult.confidence_score)
+    return true
+  }
+
   // Booking intent → the guided step-by-step flow (or book directly when complete)
   if (intent === 'appointment_booking') {
     const complete =
       currentBookingState.patient_name && currentBookingState.patient_age && currentBookingState.doctor_name && currentBookingState.date && currentBookingState.time
     if (!complete) {
       const flow = bookingFlowData(tenantId, clinic, contact?.name ?? null, contactId)
-      const started = await applyBookingFlowResult({ result: await startWizard(flow, flowText), flow, tenantId, clinic, doctors, timings, contactId, conversationId, senderPhone, messageText, accessToken, phoneNumberId, lang })
+      const started = await applyBookingFlowResult({ result: await startWizard(flow, flowText), flow, tenantId, clinic, doctors, timings, services, faqs, contactId, conversationId, senderPhone, messageText, accessToken, phoneNumberId, lang })
       if (started) return true
       if (aiText) await reply(aiText, 'appointment_booking', openAIResult.confidence_score)
       return true
@@ -1069,6 +1130,54 @@ async function alertTeam(o: { tenantId: string; clinic: any; contactId: string; 
   })
 }
 
+/** The clinic's configured facts, compact, for answering a side question mid-booking. */
+function clinicFacts(o: { clinic: any; timings: any[]; doctors: any[]; services: any[]; faqs: any[] }): string {
+  const c = o.clinic
+  const knowledge = String(c.aiKnowledgeBase || '').trim()
+  return [
+    `Clinic: ${c.clinicName}`,
+    `Address: ${[c.address, c.city, c.state, c.pincode].filter(Boolean).join(', ') || 'not provided'}`,
+    c.googleMapLink ? `Google Maps: ${c.googleMapLink}` : '',
+    `Phone: ${c.phone || 'not provided'}`,
+    `Working hours:\n${(o.timings || []).map((t) => `${t.dayName}: ${t.isClosed ? 'Closed' : `${t.openingTime} - ${t.closingTime}`}`).join('\n') || 'not configured'}`,
+    `Doctors:\n${(o.doctors || []).map((d) => `- ${formatDocName(d.doctorName)} (${d.specialization || 'General'}): consultation fee ₹${d.consultationFee || 0}; days ${d.availableDays?.join(', ') || 'not set'}`).join('\n') || 'none'}`,
+    (o.services || []).length ? `Services:\n${o.services.map((s) => `- ${s.serviceName}${s.startingPrice ? ` from ₹${s.startingPrice}` : ''}`).join('\n')}` : '',
+    (o.faqs || []).length ? `FAQs:\n${o.faqs.map((f) => `Q: ${f.question}\nA: ${f.answer}`).join('\n')}` : '',
+    knowledge ? `More about the clinic:\n${knowledge.slice(0, 3000)}` : '',
+  ]
+    .filter(Boolean)
+    .join('\n')
+}
+
+/**
+ * Answers a question the patient slipped into a booking message ("…and what
+ * is the fee?") from the clinic's own facts — never invented. The booking
+ * reply follows it, so this only answers.
+ */
+async function answerSideQuestion(o: { question: string; clinic: any; timings: any[]; doctors: any[]; services: any[]; faqs: any[]; lang: DetectedLanguage }): Promise<string> {
+  try {
+    const res = await callLLM(o.question, {
+      systemPrompt: `You are the WhatsApp receptionist of "${o.clinic.clinicName}". The patient is booking an appointment and, in the same message, asked something else. Answer ONLY that question, in 1–2 short friendly sentences, using only the clinic facts below. If the facts do not cover it, say you will check with the team — never guess fees, addresses, parking or availability.
+Do not ask any booking question and do not mention booking steps: the booking reply is sent right after yours. Never say an appointment is booked.
+Never diagnose or suggest medicines; for symptoms suggest seeing the doctor, and for danger signs (chest pain, breathlessness, heavy bleeding, unconsciousness) tell them to call 108/112 now.
+${languageInstruction(o.lang)}
+
+### CLINIC FACTS
+${clinicFacts(o)}`,
+      maxTokens: 250,
+      temperature: 0.2,
+      taskCriticality: inferTaskCriticality(o.question) === 'critical' ? 'critical' : 'basic',
+      timeoutMs: 12_000,
+      deadlineMs: 20_000,
+    })
+    if (res.success && res.text.trim()) return res.text.trim()
+  } catch (err) {
+    log.warn('side question not answered', { err })
+  }
+  // Never ignore the question, even when the AI is down.
+  return localizeText("I'll check that with our team and get back to you. 🙏", o.lang)
+}
+
 /** Persists wizard state, books on confirmation, and sends the reply. Returns false when the AI should answer instead. */
 async function applyBookingFlowResult(o: {
   result: FlowResult
@@ -1077,6 +1186,8 @@ async function applyBookingFlowResult(o: {
   clinic: any
   doctors: any[]
   timings: any[]
+  services?: any[]
+  faqs?: any[]
   contactId: string
   conversationId: string
   senderPhone: string
@@ -1087,6 +1198,9 @@ async function applyBookingFlowResult(o: {
   lang: DetectedLanguage
 }): Promise<boolean> {
   let result = o.result
+  // "Can't come Monday — and what's your fee?": answer the question, then carry on booking.
+  const asideQuestion = (result.kind === 'reply' || result.kind === 'book') && result.aside ? result.aside : null
+  const asideP = asideQuestion ? answerSideQuestion({ question: asideQuestion, clinic: o.clinic, timings: o.timings, doctors: o.doctors, services: o.services ?? [], faqs: o.faqs ?? [], lang: o.lang }) : null
   const save = (state: unknown, stage: string) =>
     tenantDb(o.tenantId).conversation.update({
       where: { id: o.conversationId },
@@ -1185,12 +1299,16 @@ async function applyBookingFlowResult(o: {
     text = result.text
   }
 
+  let responseText = await localizeText(text, o.lang)
+  const aside = asideP ? await asideP : ''
+  if (aside) responseText = `${aside}\n\n${responseText}`
+
   await sendReplyAndSave({
     tenantId: o.tenantId,
     clinicId: o.clinic.id,
     contactId: o.contactId,
     conversationId: o.conversationId,
-    responseText: await localizeText(text, o.lang),
+    responseText,
     intent: 'appointment_booking',
     confidence: 1,
     userMessage: o.messageText,

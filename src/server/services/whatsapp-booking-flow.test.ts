@@ -8,6 +8,7 @@ import {
   isBookingRequest,
   isCancelRequest,
   isRescheduleRequest,
+  optionNumber,
   parseDate,
   parseTime,
   pickOption,
@@ -241,7 +242,8 @@ describe('side questions, mistakes, cancel', () => {
     let r = reply(await startWizard(d, 'book appointment'));
     r = reply(await advance(r.state, 'Riya 30', d));
     const miss = reply(await advance(r.state, 'hmm', d));
-    expect(miss.text).toContain("Sorry, I didn't quite get that.");
+    expect(miss.text).toContain('Just to be sure I get this right — which *department*');
+    expect(miss.text).not.toMatch(/didn't (quite )?(get|understand)|invalid/i);
     const miss2 = reply(await advance(miss.state, 'umm', d));
     expect((await advance(miss2.state, 'ok', d)).kind).toBe('release');
   });
@@ -373,5 +375,120 @@ describe('cancel / reschedule on WhatsApp', () => {
   it('says so when there is nothing to change', async () => {
     const r = await startManage(withAppts([]), 'cancel');
     expect(r.kind).toBe('exit');
+  });
+});
+
+describe('understands what the patient means, not just what they type', () => {
+  // Thu 19 Nov is today. Free days: Mon 23 → Fri 27 (nothing on 19/20).
+  const week = () =>
+    data({}, {
+      '2026-11-19': [],
+      '2026-11-20': [],
+      '2026-11-23': ['09:00', '10:00', '17:00'],
+      '2026-11-24': ['09:00', '10:00', '17:00'],
+      '2026-11-25': ['09:00', '10:00', '17:00'],
+      '2026-11-26': ['09:00', '10:00', '17:00'],
+      '2026-11-27': ['09:00', '10:00', '17:00'],
+    });
+
+  it('reads ordinals and "pehla wala" as a pick from the list', async () => {
+    expect(optionNumber('1st')).toBe(1);
+    expect(optionNumber('first one')).toBe(1);
+    expect(optionNumber('pehla wala')).toBe(1);
+    expect(optionNumber('2nd option')).toBe(2);
+    expect(optionNumber('दुसरा')).toBe(2);
+    expect(optionNumber('10am')).toBeNull();
+    expect(optionNumber('1st dec')).toBeNull();
+    const { last } = await chat('book appointment', ['Riya 30', '1st']);
+    expect(reply(last).state).toMatchObject({ departmentId: 'd-dent', doctorId: 'doc-swap', awaiting: 'date' });
+    const second = await chat('book appointment', ['Riya 30', 'second one']);
+    expect(reply(second.last).state.departmentId).toBe('d-skin');
+  });
+
+  it('"Monday se Wednesday tak me available nahi hu" skips those days instead of booking Monday', async () => {
+    const d = week();
+    const { transcript, last } = await chat('book appointment', ['Riya 30', '1', 'Monday se Wednesday tak me available nahi hu'], d);
+    expect(transcript[2]).toContain('Mon, 23 Nov, Tue, 24 Nov, Wed, 25 Nov');
+    const r = reply(last);
+    expect(r.state.date).toBeUndefined();
+    expect(r.state.excludedDates).toEqual(['2026-11-23', '2026-11-24', '2026-11-25']);
+    expect(r.text).toContain('Wed, 25 Nov ke baad');
+    expect(r.text).toContain('*Thu, 26 Nov* ya *Fri, 27 Nov*');
+    expect(r.text).not.toContain('Mon, 23 Nov');
+    expect(r.text).not.toMatch(/9:00 AM/); // no slots shown for a day they cannot come
+    // …and the booking carries on from there.
+    const slots = reply(await advance(r.state, 'Thursday', d));
+    expect(slots.state).toMatchObject({ date: '2026-11-26', awaiting: 'time' });
+    const booked = await advance(slots.state, '10am', d);
+    expect(booked.kind).toBe('book');
+    if (booked.kind === 'book') expect(booked.state).toMatchObject({ name: 'Riya', age: '30', date: '2026-11-26', time: '10:00' });
+  });
+
+  it('English range and a single day off', async () => {
+    const d = week();
+    const range = await chat('book appointment', ['Riya 30', '1', "I'm not available from Monday to Wednesday"], d);
+    expect(reply(range.last).text).toBe("No problem! 😊 I'll check the next available dates after Wed, 25 Nov. Would you prefer *Thu, 26 Nov* or *Fri, 27 Nov*?");
+    const one = await chat('book appointment', ['Riya 30', '1', 'Monday ko nahi aa sakta'], d);
+    expect(reply(one.last).state.excludedDates).toEqual(['2026-11-23']);
+    expect(reply(one.last).state.options).toEqual(['2026-11-24', '2026-11-25', '2026-11-26']);
+  });
+
+  it('"Monday nahi, Thursday chalega" takes Thursday', async () => {
+    const { last } = await chat('book appointment', ['Riya 30', '1', 'Monday nahi, Thursday chalega'], week());
+    expect(reply(last).state).toMatchObject({ date: '2026-11-26', awaiting: 'time', excludedDates: ['2026-11-23'] });
+  });
+
+  it('"none of these" offers the next days', async () => {
+    const { last } = await chat('book appointment', ['Riya 30', '1', 'none of these work for me'], week());
+    expect(reply(last).state.options).toEqual(['2026-11-26', '2026-11-27']);
+  });
+
+  it('answers a question asked together with booking details, and keeps booking', async () => {
+    const { last } = await chat('book appointment', ['Riya 30', '1', 'I cannot come Monday, and also tell me your consultation fees'], week());
+    const r = reply(last);
+    expect(r.aside).toContain('consultation fees');
+    expect(r.state.excludedDates).toEqual(['2026-11-23']);
+    expect(r.state.awaiting).toBe('date');
+  });
+
+  it('pauses for a side question, then "yes" picks up the pending step', async () => {
+    const d = week();
+    const { last } = await chat('book appointment', ['Riya 30', '1', 'Where is your clinic?'], d);
+    expect(last.kind).toBe('release');
+    if (last.kind !== 'release' || !last.state) throw new Error('state kept');
+    expect(last.state).toMatchObject({ paused: true, name: 'Riya', doctorId: 'doc-swap', awaiting: 'date' });
+    const back = reply(await advance(last.state, 'ok', d));
+    expect(back.state.awaiting).toBe('date');
+    expect(back.state.paused).toBeUndefined();
+    expect(back.text).toContain('Which *date* works for you');
+  });
+
+  it('changes only the department when the patient changes their mind', async () => {
+    const { last } = await chat('book appointment', ['Riya 30', '2', 'Dr. Ana', 'Actually, I want a dental appointment instead'], week());
+    const r = reply(last);
+    expect(r.text).toContain("Sure! 😊 I'll change it to *Dentist*.");
+    expect(r.text).toContain('*Dr. Swapnil Patil* will see you.');
+    expect(r.state).toMatchObject({ name: 'Riya', age: '30', departmentId: 'd-dent', doctorId: 'doc-swap', awaiting: 'date' });
+  });
+
+  it('takes everything from one message, incl. "Thursday morning"', async () => {
+    const r = reply(await startWizard(week(), 'My name is Aliza, she is 7 years old and I need a dentist appointment on Thursday morning'));
+    expect(r.state).toMatchObject({ name: 'Aliza', age: '7', departmentId: 'd-dent', doctorId: 'doc-swap', date: '2026-11-26', partOfDay: 'morning', awaiting: 'time' });
+    expect(r.text).toContain('9:00 AM');
+    expect(r.text).not.toContain('5:00 PM');
+  });
+
+  it('understands Marathi date requests', async () => {
+    const r = reply(await startWizard(week(), 'Mala Thursday la appointment pahije'));
+    expect(r.state.date).toBe('2026-11-26');
+  });
+
+  it('lets the AI overrule keyword negation and read list picks', async () => {
+    const d = { ...week(), extract: async (m: string) => (m.includes('not a problem') ? { date: '2026-11-23' } : m.includes('wala') ? { option: 2 } : null) };
+    const ok = await chat('book appointment', ['Riya 30', '1', 'Monday is not a problem for me'], d);
+    expect(reply(ok.last).state).toMatchObject({ date: '2026-11-23', awaiting: 'time' });
+    expect(reply(ok.last).state.excludedDates).toBeUndefined();
+    const pick = await chat('book appointment', ['Riya 30', 'jo doosre number wala hai'], d);
+    expect(reply(pick.last).state.departmentId).toBe('d-skin');
   });
 });
