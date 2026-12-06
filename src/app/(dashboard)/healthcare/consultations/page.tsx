@@ -13,6 +13,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { api } from '@/lib/campaigns/api';
 import { getSocket } from '@/lib/socket';
 import { useAuth } from '@/hooks/use-auth';
+import { ConsultationQueueStrip } from '@/components/live-queue/consultation-queue-strip';
 
 type Tab = 'today' | 'upcoming' | 'waiting' | 'in_progress' | 'completed' | 'all';
 interface Row {
@@ -312,6 +313,8 @@ export default function ConsultationsPage() {
           </div>
         ))}
       </div>
+
+      <ConsultationQueueStrip />
 
       {data && data.followUps.length > 0 && (
         <div className="rounded-xl border border-amber-500/30 bg-amber-500/5 px-3.5 py-3">

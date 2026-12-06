@@ -49,7 +49,19 @@ export function useFlash(value: unknown): boolean {
   return flash;
 }
 
-export function SlotTile({ cell, compact, onClick, busy, dark }: { cell: QueueCell; compact?: boolean; onClick?: () => void; busy?: boolean; dark?: boolean }) {
+export function SlotTile({ cell, compact, onClick, busy, dark, selected, dimmed, current }: {
+  cell: QueueCell;
+  compact?: boolean;
+  onClick?: () => void;
+  busy?: boolean;
+  dark?: boolean;
+  /** Open in the details panel. */
+  selected?: boolean;
+  /** Filtered out: faded but kept in place so the day keeps its shape. */
+  dimmed?: boolean;
+  /** The slot the clock is in right now. */
+  current?: boolean;
+}) {
   const kind = cellKind(cell);
   const meta = STATE_META[kind];
   const flash = useFlash(kind);
@@ -61,18 +73,29 @@ export function SlotTile({ cell, compact, onClick, busy, dark }: { cell: QueueCe
       onClick={onClick}
       initial={false}
       animate={flash ? { scale: [1, 1.08, 1] } : { scale: 1 }}
+      whileHover={onClick ? { y: -2 } : undefined}
+      whileTap={onClick ? { scale: 0.97 } : undefined}
       transition={{ duration: 0.6, ease: 'easeOut' }}
       className={cn(
-        'relative flex flex-col items-start overflow-hidden rounded-xl border text-left transition-colors duration-500',
+        'relative flex flex-col items-start overflow-hidden rounded-xl border text-left transition-[color,background-color,border-color,opacity,box-shadow] duration-300',
         compact ? 'px-2 py-1.5' : 'px-3 py-2.5',
         dark ? darkTile(kind) : meta.tile,
-        onClick && 'cursor-pointer hover:ring-2 hover:ring-primary/30',
+        onClick && 'cursor-pointer hover:shadow-md hover:ring-2 hover:ring-primary/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary',
         flash && 'ring-2 ring-primary/50',
+        selected && 'ring-2 ring-primary shadow-md',
+        current && !selected && 'ring-1 ring-primary/40',
+        dimmed && 'opacity-25 saturate-50',
         busy && 'opacity-60',
       )}
+      aria-pressed={onClick ? Boolean(selected) : undefined}
       aria-label={`Token ${cell.token}, ${to12h(cell.time)}, ${meta.label}${cell.appointment?.patientName ? `, ${cell.appointment.patientName}` : ''}`}
     >
       {kind === 'serving' && <span className="absolute inset-0 animate-pulse bg-emerald-400/10" aria-hidden />}
+      {current && !compact && (
+        <span className="absolute right-0 bottom-0 rounded-tl-lg bg-primary px-1.5 py-px text-[8px] font-bold tracking-wider text-primary-foreground uppercase" aria-hidden>
+          Now
+        </span>
+      )}
       <div className="relative flex w-full items-center justify-between gap-2">
         <span className={cn('font-bold tabular-nums', compact ? 'text-base' : 'text-xl', (kind === 'done' || kind === 'past') && 'line-through decoration-1 opacity-70')}>{cell.token}</span>
         <span className={cn('size-2 shrink-0 rounded-full', meta.dot, kind === 'serving' && 'animate-ping')} aria-hidden />

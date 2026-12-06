@@ -138,9 +138,9 @@ describe('patientView', () => {
     expect(v.nowServing).toBe(2);
     expect(v.ahead).toBe(2);
     expect(v.position).toBe(3);
-    // Token 2 (10:30) is still in at 11:15 → 45 min behind → 12:00 + 45.
-    expect(v.delayMinutes).toBe(45);
-    expect(v.expectedAt).toBe('12:45');
+    // Token 2 (10:30) is still in at 11:15 and token 3 was due at 11:00 → 15 min behind → 12:00 + 15.
+    expect(v.delayMinutes).toBe(15);
+    expect(v.expectedAt).toBe('12:15');
     expect(v.tokens.filter((t) => t.you).map((t) => t.token)).toEqual([5]);
     expect(JSON.stringify(v)).not.toMatch(/Person|a1|a2/);
   });

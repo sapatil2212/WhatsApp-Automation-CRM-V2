@@ -18,7 +18,9 @@ import { buildQueueBoard, fromMinutes, maskPatientName, nextToCall, patientView,
 import { displayVersionOf, isValidQueueDisplayKey, parsePatientQueueKey, parseQueueDisplayKey, patientQueueKey, queueDisplayKey, queueDisplayRoom } from '@/lib/healthcare/queue-display-key';
 import { ConflictError, NotFoundError, systemDb, tenantDb, type AuthContext, type TenantDb } from '../kernel';
 import { AppointmentService, CLINIC_TIME_ZONE } from './appointment.service';
-import { appointmentsChanged, setQueueStatus } from './appointment-board.service';
+import { appointmentsChanged, moveQueueToken, moveTokenSchema, setQueueStatus } from './appointment-board.service';
+
+export { moveQueueToken, moveTokenSchema };
 import { localNow } from './availability';
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -98,6 +100,10 @@ export async function getLiveQueue(db: TenantDb, tenantId: string, q: z.infer<ty
   const doctorId = q.doctorId && doctors.some((d) => d.id === q.doctorId) ? q.doctorId : doctors[0]?.id ?? null;
   if (q.doctorId && doctorId !== q.doctorId) throw new NotFoundError('Doctor');
   const board = doctorId ? await doctorBoard(db, clinic.id, doctorId, date, now) : null;
+  const booked = (board?.cells ?? []).flatMap((c) => (c.appointment ? [c.appointment.id] : []));
+  const consultations = booked.length
+    ? await db.consultation.findMany({ where: { appointmentId: { in: booked }, status: { not: 'cancelled' } }, select: { id: true, appointmentId: true } })
+    : [];
   return {
     clinic: { name: clinic.clinicName },
     doctors: doctors.map((d) => ({ id: d.id, name: drName(d.doctorName), specialization: d.specialization })),
@@ -107,6 +113,8 @@ export async function getLiveQueue(db: TenantDb, tenantId: string, q: z.infer<ty
     timeZone: CLINIC_TIME_ZONE,
     board,
     display: { path: `/queue/${await displayKeyFor(tenantId, clinic.id)}` },
+    /** Appointment id → its consultation, so staff can open the visit from the queue. */
+    consultations: Object.fromEntries(consultations.map((c) => [c.appointmentId, c.id])),
     /** Each booked patient's own live-queue page (the link sent on WhatsApp). */
     patientLinks: Object.fromEntries((board?.cells ?? []).flatMap((c) => (c.appointment ? [[c.appointment.id, `/queue/my/${patientQueueKey(c.appointment.id)}`]] : []))),
   };
@@ -127,11 +135,14 @@ export async function callNext(db: TenantDb, ctx: AuthContext, body: z.infer<typ
     throw new ConflictError(`Token ${board.serving[0].token} is still with the doctor. Mark it done first, or use "Done & call next".`);
   }
   const completed: number[] = [];
-  if (body.completeCurrent) {
-    for (const cell of board.serving) {
-      await setQueueStatus(db, ctx, cell.appointment!.id, { status: 'completed', notify: body.notify });
-      completed.push(cell.token);
-    }
+  if (body.completeCurrent && board.serving[0]) {
+    // Only the visit being seen ends; a token already called in after it
+    // (opened while it was still in) is the one that goes in next.
+    const current = board.serving[0];
+    await setQueueStatus(db, ctx, current.appointment!.id, { status: 'completed', notify: body.notify });
+    completed.push(current.token);
+    const alreadyCalled = board.serving[1];
+    if (alreadyCalled) return { called: { token: alreadyCalled.token, time: alreadyCalled.time, appointmentId: alreadyCalled.appointment!.id }, completed, messaged: false };
   }
   if (!next) {
     if (completed.length) return { called: null, completed, messaged: false };

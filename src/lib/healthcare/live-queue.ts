@@ -82,14 +82,28 @@ export interface QueueBoard {
   when: 'today' | 'past' | 'future';
   closedReason: string | null;
   cells: QueueCell[];
-  /** Tokens being seen now (normally one). The first is "Now serving". */
+  /**
+   * Tokens with an open consultation, earliest called first. The first is
+   * "Now serving": the queue stays on it until it is done, even when a later
+   * token was opened meanwhile.
+   */
   serving: QueueCell[];
   /** Waiting tokens in calling order. */
   upNext: QueueCell[];
+  /**
+   * Everyone still to go in after "Now serving", in order: tokens already
+   * called in while it was still open (`serving` after the first), then the
+   * waiting tokens. This is what screens show as "Up next".
+   */
+  line: QueueCell[];
   counts: QueueCounts;
   /** Share of booked tokens already seen or marked no-show, 0..1. */
   progress: number;
-  /** Minutes the doctor is behind schedule (today only), else null. */
+  /**
+   * Minutes the doctor is behind schedule (today only), else null: how far
+   * the clock is past the slot of the next patient to go in (or past the
+   * end of the current visit when nobody else is in line).
+   */
   delayMinutes: number | null;
 }
 
@@ -202,12 +216,15 @@ export function buildQueueBoard(input: BuildQueueInput): QueueBoard {
 
   const cancelled = input.appointments.filter((a) => queueStateOf(a) === 'cancelled').length;
 
-  // How far behind: the slot of the token being seen (or the next one to
-  // call, when nobody is in) against the clock.
+  const line = [...serving.slice(1), ...upNext];
+
+  // How far behind: the next patient in line should have gone in at their
+  // slot time. Token 1 still in at 10:15 with token 2 booked for 10:00 is
+  // 15 minutes late. With nobody else in line, the current visit's slot end.
   let delayMinutes: number | null = null;
   if (when === 'today') {
-    const ref = serving[0] ?? upNext[0];
-    if (ref) delayMinutes = Math.max(0, input.now.minutes - toMinutes(ref.time));
+    const due = line[0] ? toMinutes(line[0].time) : serving[0] ? toMinutes(serving[0].end) : null;
+    if (due !== null) delayMinutes = Math.max(0, input.now.minutes - due);
   }
 
   return {
@@ -217,6 +234,7 @@ export function buildQueueBoard(input: BuildQueueInput): QueueBoard {
     cells,
     serving,
     upNext,
+    line,
     counts: {
       slots: slots.length,
       booked: booked.length,
@@ -284,6 +302,17 @@ export function stateAfter(action: QueueAction): QueueState {
   return action === 'call' ? 'serving' : action === 'done' ? 'done' : action === 'no_show' ? 'no_show' : 'waiting';
 }
 
+/**
+ * Where a waiting token can be moved by hand: a free slot of the schedule
+ * (moves it), or another waiting patient's slot (swaps the two). A booking
+ * outside the schedule can only move into a free slot. The server applies
+ * the same rules (moveQueueToken).
+ */
+export function moveTargets(board: Pick<QueueBoard, 'cells'>, cell: QueueCell): QueueCell[] {
+  if (cell.appointment?.state !== 'waiting') return [];
+  return board.cells.filter((c) => !c.extra && c !== cell && (!c.appointment || (c.appointment.state === 'waiting' && !cell.extra)));
+}
+
 // ── public display ──────────────────────────────────────────────────
 
 /** "Rahul S." — first name and last initial; nothing else leaves the clinic. */
@@ -308,6 +337,7 @@ export function toPublicBoard(board: QueueBoard): QueueBoard {
     cells: board.cells.map(strip),
     serving: board.serving.map(strip),
     upNext: board.upNext.map(strip),
+    line: board.line.map(strip),
     counts: { ...board.counts, cancelled: 0 },
   };
 }
@@ -339,7 +369,8 @@ export interface PatientQueueView {
  */
 export function patientView(board: QueueBoard, appointmentId: string, nowMinutes: number): PatientQueueView {
   const mine = board.cells.find((c) => c.appointment?.id === appointmentId) ?? null;
-  const order = board.upNext;
+  // Everyone still to go in, including tokens called in while another was open.
+  const order = board.line;
   const index = mine ? order.findIndex((c) => c === mine || c.appointment?.id === appointmentId) : -1;
   const waiting = index >= 0;
   const slotStart = mine ? toMinutes(mine.time) : 0;
@@ -363,6 +394,6 @@ export function patientView(board: QueueBoard, appointmentId: string, nowMinutes
       kind: c.appointment ? c.appointment.state : c.past ? 'past' : 'vacant',
       you: c.appointment?.id === appointmentId,
     })),
-    counts: { waiting: board.counts.waiting, done: board.counts.done, booked: board.counts.booked },
+    counts: { waiting: board.line.length, done: board.counts.done, booked: board.counts.booked },
   };
 }

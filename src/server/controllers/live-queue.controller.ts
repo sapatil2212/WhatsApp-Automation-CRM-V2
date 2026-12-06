@@ -4,6 +4,7 @@
  *   GET  /api/healthcare/live-queue                 doctors + one doctor's board for a date
  *   POST /api/healthcare/live-queue/call-next       call the next waiting token in
  *   POST /api/healthcare/live-queue/display-link    reset the waiting-room screen link
+ *   POST /api/healthcare/live-queue/move            move a waiting token to another slot (or swap)
  *   GET  /api/public/queue/[key]                    read-only boards for a waiting-room screen
  *   GET  /api/public/queue/patient/[key]            one patient's own queue (link sent on WhatsApp)
  *
@@ -19,6 +20,8 @@ import {
   callNextSchema,
   getLiveQueue,
   liveQueueQuerySchema,
+  moveQueueToken,
+  moveTokenSchema,
   publicQueue,
   publicQueueParams,
   publicQueueQuery,
@@ -48,6 +51,15 @@ export const liveQueueController = {
     response: loose,
     rateLimit: { limit: 30, windowMs: 60_000 },
     handle: ({ ctx, db, body }) => callNext(db, ctx as AuthContext, body),
+  }),
+
+  moveToken: createHandler({
+    operation: 'liveQueue.moveToken',
+    auth: 'tenant',
+    body: moveTokenSchema,
+    response: loose,
+    rateLimit: { limit: 30, windowMs: 60_000 },
+    handle: ({ ctx, db, body }) => moveQueueToken(db, ctx as AuthContext, body),
   }),
 
   resetDisplayLink: createHandler({

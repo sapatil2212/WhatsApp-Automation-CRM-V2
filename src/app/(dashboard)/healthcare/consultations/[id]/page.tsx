@@ -2,10 +2,10 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
-import { useParams } from 'next/navigation';
+import { useParams, useRouter } from 'next/navigation';
 import { toast } from 'sonner';
 import {
-  AlertTriangle, ArrowDown, ArrowLeft, ArrowUp, CheckCircle2, ClipboardList, Copy, Download, Eye, FileText, Info, Loader2, Mic, Plus, Printer,
+  AlertTriangle, ArrowDown, ArrowLeft, ArrowUp, CheckCircle2, ClipboardList, Copy, Download, Eye, FileText, Info, Loader2, Megaphone, Mic, Plus, Printer,
   Pencil, Save, Send, ShieldCheck, Sparkles, Trash2, X,
 } from 'lucide-react';
 
@@ -17,6 +17,9 @@ import { cn } from '@/lib/utils';
 import { VoiceRxModal, type Suggestion } from '@/components/consultation/voice-dictation';
 import { AiPrescriptionModal } from '@/components/consultation/ai-prescription-modal';
 import { api } from '@/lib/campaigns/api';
+import { useLiveQueue } from '@/components/live-queue/use-live-queue';
+import { QueueRail } from '@/components/live-queue/queue-rail';
+import { NextPatientDialog } from '@/components/live-queue/next-patient-dialog';
 import { autoQuantity, bmi, checkFinalize, COMMON_ICD10, newId, type Advice, type ChiefComplaint, type Diagnosis, type MedicineLine, type Vitals } from '@/lib/healthcare/prescription';
 
 interface Workspace {
@@ -88,7 +91,10 @@ function Field({ label, children, className }: { label: string; children: React.
 
 export default function ConsultationWorkspacePage() {
   const { id } = useParams<{ id: string }>();
+  const router = useRouter();
   const [ws, setWs] = useState<Workspace | null>(null);
+  const [nextOpen, setNextOpen] = useState(false);
+  const [finished, setFinished] = useState<{ token: number | null; name: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saveState, setSaveState] = useState<'saved' | 'dirty' | 'saving' | 'error'>('saved');
   const [finalizeOpen, setFinalizeOpen] = useState(false);
@@ -162,6 +168,19 @@ export default function ConsultationWorkspacePage() {
       inflight.current = null;
     }
   }, [id, load]);
+
+  // The doctor's queue for this visit's day, beside the workspace.
+  const lq = useLiveQueue({ doctorId: ws?.doctor?.id ?? null, date: ws?.appointment.date ?? null, enabled: Boolean(ws?.doctor) });
+  /** Opens another visit in this same workspace (saving this one first). */
+  const openConsultation = useCallback(
+    async (consultationId: string) => {
+      await flush();
+      setNextOpen(false);
+      if (consultationId !== id) router.push(`/healthcare/consultations/${consultationId}`);
+    },
+    [flush, id, router],
+  );
+  const onToday = lq.data?.board?.when === 'today';
 
   const queue = useCallback(
     (patch: Record<string, unknown>) => {
@@ -299,6 +318,9 @@ export default function ConsultationWorkspacePage() {
           <Button variant="outline" size="sm" className="h-8 gap-1.5 text-xs" onClick={async () => { await flush(); setPdfKey((k) => k + 1); setPdfOpen(true); }}><Eye className="size-4" /> {readOnly ? 'View PDF' : 'Preview'}</Button>
           {readOnly && rx?.status === 'finalized' ? (
             <>
+              {onToday && (
+                <Button size="sm" className="h-8 gap-1.5 bg-emerald-600 text-xs text-white hover:bg-emerald-600/90" onClick={() => { setFinished(null); setNextOpen(true); }}><Megaphone className="size-4" /> Next patient</Button>
+              )}
               <Button
                 size="sm"
                 className="h-8 gap-1.5 text-xs"
@@ -315,7 +337,7 @@ export default function ConsultationWorkspacePage() {
 
       {readOnly && rx?.status === 'finalized' && <DeliveryBanner rx={rx} onChanged={load} />}
 
-      <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_280px] lg:items-start">
+      <div className={cn('grid gap-4 lg:items-start', ws.doctor ? 'lg:grid-cols-[minmax(0,1fr)_260px_auto]' : 'lg:grid-cols-[minmax(0,1fr)_280px]')}>
         {/* LEFT: patient */}
         <aside className="space-y-3 lg:sticky lg:top-[3.25rem] lg:col-start-2 lg:row-start-1 lg:max-h-[calc(100dvh-9rem)] lg:overflow-y-auto">
           <div className="rounded-xl border border-border/70 bg-card p-3.5 text-xs">
@@ -362,6 +384,17 @@ export default function ConsultationWorkspacePage() {
             )}
           </div>
         </aside>
+
+        {ws.doctor && (
+          <QueueRail
+            data={lq.data}
+            live={lq.live}
+            currentAppointmentId={ws.appointment.id}
+            onOpenConsultation={openConsultation}
+            onWhoIsNext={() => { setFinished(null); setNextOpen(true); }}
+            reload={lq.reload}
+          />
+        )}
 
         {/* MAIN */}
         <div className="min-w-0 space-y-4 lg:col-start-1 lg:row-start-1">
@@ -535,9 +568,29 @@ export default function ConsultationWorkspacePage() {
           issues={finalizeCheck.issues}
           revision={() => revision.current}
           onClose={() => setFinalizeOpen(false)}
-          onDone={async () => { setFinalizeOpen(false); await load(); }}
+          onDone={async () => {
+            setFinalizeOpen(false);
+            await load();
+            // Straight on to the next patient, without leaving this screen.
+            const fresh = await lq.reload();
+            if (fresh?.board?.when === 'today') {
+              const cell = fresh.board.cells.find((c) => c.appointment?.id === ws.appointment.id);
+              setFinished({ token: cell?.token ?? null, name: ws.patient.name });
+              setNextOpen(true);
+            }
+          }}
         />
       )}
+
+      <NextPatientDialog
+        open={nextOpen}
+        onOpenChange={setNextOpen}
+        data={lq.data}
+        currentAppointmentId={ws.appointment.id}
+        finished={finished}
+        onOpenConsultation={openConsultation}
+        reload={lq.reload}
+      />
     </div>
   );
 }

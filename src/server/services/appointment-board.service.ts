@@ -486,7 +486,7 @@ export async function setQueueStatus(
   ctx: { tenantId: string; userId: string; role: string },
   id: string,
   body: z.infer<typeof queueStatusSchema>,
-): Promise<{ status: (typeof QUEUE_STATUSES)[number]; messaged: boolean; notifiable: boolean }> {
+): Promise<{ status: (typeof QUEUE_STATUSES)[number]; messaged: boolean; notifiable: boolean; consultationId?: string }> {
   const clinic = await requireClinic(db);
   const before = await loadRow(db, clinic.id, id);
   const consult = await db.consultation.findFirst({ where: { appointmentId: id }, select: { id: true, status: true, startedAt: true } });
@@ -502,6 +502,7 @@ export async function setQueueStatus(
   const send = (event: NotifyEvent, kind: string, text: string) =>
     body.notify && notifiable ? notifyPatient(ctx.tenantId, clinic.clinicName, before, event, changeKey(kind), text) : Promise.resolve(false);
   let messaged = false;
+  let consultationId: string | undefined;
 
   if (consultDone && body.status !== 'completed') {
     throw new ConflictError('This consultation is completed and is part of the medical record, so its status can no longer change.');
@@ -545,7 +546,12 @@ export async function setQueueStatus(
     const { bookingSlugFor } = await import('./booking-slug');
     const site = publicSiteUrl();
     const token = sentLog(before.remindersSent).token;
+    // Thank-you: the clinic's AI review page and social profiles (links only on a public site).
+    const { isPublicOrigin } = await import('./appointment-lifecycle');
+    const { visitLinksFor } = await import('./review-links');
+    const extras = step === 'completed' ? await visitLinksFor(ctx.tenantId, { site: isPublicOrigin(site) ? site : '', clinicId: clinic.id, clinicName: clinic.clinicName }) : {};
     return messageFor(step, {
+      ...extras,
       patient: before.patientName || before.contact?.name || '',
       clinic: clinic.clinicName,
       doctor: before.doctor?.doctorName ?? null,
@@ -567,7 +573,7 @@ export async function setQueueStatus(
     case 'in_progress': {
       const reinstated = await reinstate();
       const { startConsultation } = await import('./consultation.service');
-      await startConsultation(db, ctx as never, id);
+      ({ consultationId } = await startConsultation(db, ctx as never, id));
       if (!consultOpen) {
         messaged = await send(
           'doctor_ready',
@@ -607,5 +613,101 @@ export async function setQueueStatus(
   }
 
   appointmentsChanged(ctx.tenantId, { id, kind: `queue_${body.status}` });
-  return { status: body.status, messaged, notifiable };
+  return { status: body.status, messaged, notifiable, ...(consultationId ? { consultationId } : {}) };
+}
+// ── live queue: move a token to another slot ────────────────────────
+
+export const moveTokenSchema = z.object({
+  appointmentId: z.string().uuid(),
+  /** `HH:mm` of the slot to move to, on the same day with the same doctor. */
+  toTime: z.string().regex(/^\d{2}:\d{2}$/),
+  /** Tell the patients whose token changed (only those who agreed). */
+  notify: z.boolean().default(true),
+});
+
+/**
+ * Moves a waiting patient to another slot of the same doctor's day: into a
+ * free slot, or swapping with another waiting patient. The appointment time
+ * changes (so every screen, list and reminder follows), the stored token is
+ * set to the new slot's number, and each patient whose token changed is told
+ * on WhatsApp with their new token and time.
+ */
+export async function moveQueueToken(
+  db: TenantDb,
+  ctx: { tenantId: string; userId: string },
+  body: z.infer<typeof moveTokenSchema>,
+  now = new Date(),
+) {
+  const clinic = await requireClinic(db);
+  const row = await loadRow(db, clinic.id, body.appointmentId);
+  const doctorId = row.doctor?.id;
+  if (!doctorId) throw new ValidationError('This appointment has no doctor, so it is not in a queue.');
+  const date = dateOnly(row.appointmentDate);
+  const { doctorBoard } = await import('./live-queue.service');
+  const board = await doctorBoard(db, clinic.id, doctorId, date, now);
+  if (board.when === 'past') throw new ConflictError('This day is over; its tokens can no longer move.');
+
+  const from = board.cells.find((c) => c.appointment?.id === row.id);
+  if (!from?.appointment) throw new NotFoundError('Token');
+  if (from.appointment.state !== 'waiting') throw new ConflictError(`Token ${from.token} is not waiting, so it can't be moved. Only patients still waiting can change places.`);
+  const to = board.cells.find((c) => !c.extra && c.time === body.toTime);
+  if (!to) throw new ValidationError('Pick a slot from the doctor’s schedule for this day.');
+  if (to === from) return { moved: [] as Array<{ appointmentId: string; token: number; time: string; messaged: boolean }> };
+  const other = to.appointment;
+  if (other && other.state !== 'waiting') throw new ConflictError(`Token ${to.token} is ${other.state === 'serving' ? 'with the doctor' : other.state.replace('_', '-')}; pick a free slot or a waiting patient.`);
+  if (other && from.extra) throw new ConflictError(`Token ${from.token} is outside the doctor’s schedule, so it can only move into a free slot.`);
+
+  const day = new Date(`${date}T00:00:00Z`);
+  await db.$transaction(async (tx) => {
+    // Re-check under the transaction: nobody else took the slot or moved these patients.
+    const occupants = await tx.appointment.findMany({ where: { clinicId: clinic.id, doctorId, appointmentDate: day, appointmentTime: { in: [from.time, to.time] }, status: { not: 'cancelled' } }, select: { id: true, appointmentTime: true } });
+    const at = (t: string) => occupants.filter((o) => o.appointmentTime === t).map((o) => o.id).sort();
+    const expectFrom = [row.id];
+    const expectTo = other ? [other.id] : [];
+    if (JSON.stringify(at(from.time)) !== JSON.stringify(expectFrom) || JSON.stringify(at(to.time)) !== JSON.stringify(expectTo)) {
+      throw new ConflictError('The queue changed while you were moving this token. Please try again.');
+    }
+    await tx.appointment.updateMany({ where: { id: row.id }, data: { appointmentTime: to.time } });
+    if (other) await tx.appointment.updateMany({ where: { id: other.id }, data: { appointmentTime: from.time } });
+  });
+
+  const site = await (async () => {
+    const { configuredSiteUrl } = await import('../site-origin');
+    const { isPublicOrigin } = await import('./appointment-lifecycle');
+    return [configuredSiteUrl(), publicSiteUrl()].find((o) => isPublicOrigin(o)) ?? '';
+  })();
+  const { patientQueueKey } = await import('@/lib/healthcare/queue-display-key');
+  const stamp = now.toISOString().slice(0, 16);
+
+  const changes = [
+    { id: row.id, token: to.token, time: to.time, wasToken: from.token, wasTime: from.time },
+    ...(other ? [{ id: other.id, token: from.token, time: from.time, wasToken: to.token, wasTime: to.time }] : []),
+  ];
+  const moved: Array<{ appointmentId: string; token: number; time: string; messaged: boolean }> = [];
+  for (const c of changes) {
+    const before = await loadRow(db, clinic.id, c.id);
+    await db.appointment.updateMany({
+      where: { id: c.id },
+      data: { remindersSent: { ...sentLog(before.remindersSent), token: c.token, movedFrom: `${c.wasTime}#${c.wasToken}`, movedAt: now.toISOString() } as Prisma.InputJsonObject },
+    });
+    const after = await loadRow(db, clinic.id, c.id);
+    let messaged = false;
+    if (body.notify && canMessage(after)) {
+      const name = after.patientName || after.contact?.name || 'there';
+      const link = site ? `${site}/queue/my/${patientQueueKey(c.id)}` : '';
+      const later = c.time > c.wasTime;
+      messaged = await notifyPatient(
+        ctx.tenantId,
+        clinic.clinicName,
+        after,
+        'rescheduled',
+        `token_moved@${date} ${c.time}#${stamp}`,
+        `Hi ${name}, your queue number at *${clinic.clinicName}* has changed. 🔄\n\n🩺 ${drName(after.doctor?.doctorName) || 'Consultation'}\n📅 ${pretty(date)}\n🎟️ New token: *${c.token}* · ${prettyTime(c.time)}\n↩️ Was token ${c.wasToken} · ${prettyTime(c.wasTime)}\n\n${later ? 'Sorry for the change. ' : 'Good news: you can come in earlier. '}${link ? `Follow the live queue here: ${link}\n\n` : ''}Reply here if this doesn't work for you.`,
+      );
+    }
+    moved.push({ appointmentId: c.id, token: c.token, time: c.time, messaged });
+  }
+
+  appointmentsChanged(ctx.tenantId, { id: row.id, kind: 'queue_moved' });
+  return { moved };
 }

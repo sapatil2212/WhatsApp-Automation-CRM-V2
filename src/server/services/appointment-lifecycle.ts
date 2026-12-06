@@ -25,6 +25,7 @@ import { bookingSlugFor } from './booking-slug';
 import { doctorTitle, pretty, prettyTime } from './booking-notify';
 import { appointmentValues, deliverAppointmentMessage, type NotifyEvent } from './appointment-notify';
 import { readReminderSettings } from './utility-template.service';
+import { visitLinksFor } from './review-links';
 
 /** True for an origin a patient's phone can reach (not localhost / a private address). */
 export function isPublicOrigin(origin: string): boolean {
@@ -113,7 +114,23 @@ export function dueStep(input: { status: string; at: Date; createdAt: Date; upda
 }
 
 /** Patient-facing text for a lifecycle step. Exported so staff actions send the same wording. */
-export function messageFor(step: LifecycleStep, a: { patient: string; clinic: string; doctor: string | null; date: Date; time: string; token?: number; link: string; statusLink?: string }): string {
+export function messageFor(
+  step: LifecycleStep,
+  a: {
+    patient: string;
+    clinic: string;
+    doctor: string | null;
+    date: Date;
+    time: string;
+    token?: number;
+    link: string;
+    statusLink?: string;
+    /** Thank-you only: the clinic's AI review page. */
+    reviewLink?: string;
+    /** Thank-you only: the clinic's social profiles. */
+    socials?: Array<{ label: string; url: string }>;
+  },
+): string {
   const who = a.patient ? `${a.patient.split(/\s+/)[0]} ji` : 'there';
   const when = `${pretty(a.date)} at ${prettyTime(a.time)}`;
   const tok = a.token ? `\n🎟️ Clinic Queue No: *${a.token}*` : '';
@@ -134,7 +151,16 @@ The page shows the number being seen now and how many patients are ahead of you.
     case 'r_30m':
       return `🚶 Hello ${who}, your appointment at ${a.clinic} is in 30 minutes (${prettyTime(a.time)}).${tok}\nSee you soon!`;
     case 'completed':
-      return `🙏 Thank you for visiting ${a.clinic}, ${who}. We hope your consultation with ${doctorTitle(a.doctor)} went well.\n\nHow was your experience? Reply with a rating from 1 to 5 ⭐`;
+      return [
+        `🙏 Thank you for visiting ${a.clinic}, ${who}. We hope your consultation with ${doctorTitle(a.doctor)} went well.`,
+        a.reviewLink
+          ? `⭐ *How was your visit?* Please leave us a quick Google review. It takes less than a minute, and our assistant helps you write it:\n${a.reviewLink}`
+          : 'How was your experience? Reply with a rating from 1 to 5 ⭐',
+        a.socials?.length ? `📲 *Stay connected with us*\n${a.socials.map((s) => `• ${s.label}: ${s.url}`).join('\n')}` : '',
+        a.reviewLink ? 'Or simply reply here with a rating from 1 to 5 ⭐' : '',
+      ]
+        .filter(Boolean)
+        .join('\n\n');
     case 'no_show':
       return `Hello ${who}, we missed you at your appointment on ${when}. Would you like to book a new time?${a.link ? `\n\nBook here: ${a.link}` : '\nJust reply here and we will help.'}`;
     case 'health_2d':
@@ -210,7 +236,10 @@ export async function runAppointmentLifecycle(now = new Date(), opts: { appointm
     });
     if (!claimed.count) continue;
 
+    // Thank-you: the clinic's AI review page and social profiles.
+    const extras = step === 'completed' ? await visitLinksFor(a.clinic.tenantId, { site: publicSite ? site : '', clinicId: a.clinic.id, clinicName: a.clinic.clinicName, now: now.getTime() }) : null;
     const text = messageFor(step, {
+      ...(extras ?? {}),
       patient: a.patientName || a.contact.name || '',
       clinic: a.clinic.clinicName,
       doctor: a.doctor?.doctorName ?? null,

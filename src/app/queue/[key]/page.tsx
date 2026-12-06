@@ -303,7 +303,7 @@ function SingleDoctor({ d }: { d: ScreenData['doctors'][number] }) {
           <ServingToken token={serving?.token ?? null} className="my-[1vh] text-[clamp(8rem,22vw,22rem)] font-black leading-[0.9] tracking-tight text-[#fff] drop-shadow-[0_0_40px_rgba(52,211,153,0.35)]" />
           <AnimatePresence mode="wait" initial={false}>
             <motion.p key={serving?.token ?? 'none'} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} className="text-[clamp(1.2rem,2.6vw,2.6rem)] font-medium text-white/80">
-              {serving ? serving.appointment?.patientName ?? `Slot ${to12h(serving.time)}` : board.upNext.length ? 'The doctor will call the next token shortly' : board.counts.booked ? 'All tokens seen for today' : 'No tokens booked today'}
+              {serving ? serving.appointment?.patientName ?? `Slot ${to12h(serving.time)}` : board.line.length ? 'The doctor will call the next token shortly' : board.counts.booked ? 'All tokens seen for today' : 'No tokens booked today'}
             </motion.p>
           </AnimatePresence>
         </section>
@@ -312,7 +312,7 @@ function SingleDoctor({ d }: { d: ScreenData['doctors'][number] }) {
           <p className="text-[clamp(1rem,1.6vw,1.6rem)] font-semibold uppercase tracking-[0.3em] text-sky-300">Up next</p>
           <ul className="mt-[2vh] flex flex-1 flex-col gap-[1.2vh]">
             <AnimatePresence initial={false}>
-              {board.upNext.slice(0, 5).map((c, i) => (
+              {board.line.slice(0, 5).map((c, i) => (
                 <motion.li
                   key={`${c.token}-${c.time}`}
                   layout
@@ -330,8 +330,8 @@ function SingleDoctor({ d }: { d: ScreenData['doctors'][number] }) {
                 </motion.li>
               ))}
             </AnimatePresence>
-            {!board.upNext.length && <li className="text-[clamp(1rem,1.6vw,1.6rem)] text-white/50">Nobody waiting</li>}
-            {board.upNext.length > 5 && <li className="text-[clamp(0.9rem,1.3vw,1.3rem)] text-white/50">+{board.upNext.length - 5} more waiting</li>}
+            {!board.line.length && <li className="text-[clamp(1rem,1.6vw,1.6rem)] text-white/50">Nobody waiting</li>}
+            {board.line.length > 5 && <li className="text-[clamp(0.9rem,1.3vw,1.3rem)] text-white/50">+{board.line.length - 5} more waiting</li>}
           </ul>
           <Counts board={board} />
         </section>
@@ -352,7 +352,7 @@ function SingleDoctor({ d }: { d: ScreenData['doctors'][number] }) {
 
 function Counts({ board }: { board: QueueBoard }) {
   const items = [
-    { label: 'Waiting', value: board.counts.waiting, cls: 'text-sky-300' },
+    { label: 'Waiting', value: board.line.length, cls: 'text-sky-300' },
     { label: 'Done', value: board.counts.done, cls: 'text-[#fff]' },
     { label: 'Free slots', value: board.counts.vacant, cls: 'text-white/60' },
   ];
@@ -389,13 +389,13 @@ function DoctorCard({ d }: { d: ScreenData['doctors'][number] }) {
           <p className="text-[clamp(0.7rem,1vw,1rem)] font-semibold uppercase tracking-[0.25em] text-sky-300">Next</p>
           <div className="mt-1 flex flex-wrap gap-2">
             <AnimatePresence initial={false}>
-              {board.upNext.slice(0, 4).map((c) => (
+              {board.line.slice(0, 4).map((c) => (
                 <motion.span key={`${c.token}-${c.time}`} layout initial={{ opacity: 0, scale: 0.7 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.7 }} className="rounded-xl bg-sky-500/15 px-3 py-1 text-[clamp(1.4rem,2.4vw,2.4rem)] font-bold tabular-nums text-sky-100">
                   {c.token}
                 </motion.span>
               ))}
             </AnimatePresence>
-            {!board.upNext.length && <span className="text-[clamp(0.9rem,1.3vw,1.3rem)] text-white/40">—</span>}
+            {!board.line.length && <span className="text-[clamp(0.9rem,1.3vw,1.3rem)] text-white/40">—</span>}
           </div>
         </div>
       </div>

@@ -5,6 +5,7 @@ import {
   buildQueueBoard,
   canPerform,
   maskPatientName,
+  moveTargets,
   nextToCall,
   queueStateOf,
   stateAfter,
@@ -97,7 +98,9 @@ describe('buildQueueBoard', () => {
     expect(nextToCall(board)?.time).toBe('10:30');
     expect(board.counts).toMatchObject({ booked: 5, waiting: 2, serving: 1, done: 1, noShow: 1, cancelled: 1 });
     expect(board.progress).toBeCloseTo(2 / 5);
-    expect(board.delayMinutes).toBe(15);
+    // Token 3 (10:00) is in at 10:15 and token 4 is due at 10:30: on time.
+    expect(board.delayMinutes).toBe(0);
+    expect(board.line.map((c) => c.token)).toEqual([4, 5]);
     // A cancelled booking frees its slot.
     expect(board.cells[6]).toMatchObject({ time: '12:00', appointment: null, cancelled: 1 });
   });
@@ -138,6 +141,32 @@ describe('buildQueueBoard', () => {
     expect(board.closedReason).toMatch(/closed/);
     expect(nextToCall(board)).toBeNull();
     expect(board.progress).toBe(0);
+  });
+
+  it('stays on the token still with the doctor, and counts the delay from the next slot', () => {
+    // Token 2 (09:30) is still in; token 3 (10:00) was opened at 10:06 meanwhile; it's 10:30.
+    const board = buildQueueBoard({
+      date: '2026-12-07',
+      now: today(10 * 60 + 30),
+      slots: SLOTS,
+      appointments: [
+        appt('09:00', { status: 'completed' }),
+        appt('09:30', { consultationStatus: 'in_progress', calledAt: new Date('2026-12-07T04:27:00Z') }),
+        appt('10:00', { consultationStatus: 'in_progress', calledAt: new Date('2026-12-07T04:36:00Z') }),
+        appt('10:30'),
+      ],
+    });
+    expect(board.serving[0].token).toBe(2);
+    // Token 3 is next to go in, ahead of the waiting token 4.
+    expect(board.line.map((c) => c.token)).toEqual([3, 4]);
+    expect(board.upNext.map((c) => c.token)).toEqual([4]);
+    // Token 3 was due at 10:00: 30 minutes late (not 60 from token 2's slot).
+    expect(board.delayMinutes).toBe(30);
+  });
+
+  it('counts the delay from the end of the current visit when nobody else is in line', () => {
+    const board = buildQueueBoard({ date: '2026-12-07', now: today(10 * 60 + 40), slots: SLOTS, appointments: [appt('10:00', { consultationStatus: 'in_progress', calledAt: new Date() })] });
+    expect(board.delayMinutes).toBe(10);
   });
 
   it('puts no delay on a doctor ahead of the clock', () => {
@@ -195,3 +224,25 @@ describe('public board', () => {
     expect(JSON.stringify(pub)).not.toContain('Desai');
   });
 });
+
+describe('moving a token by hand', () => {
+  it('offers free slots and waiting patients, never someone being seen or done', () => {
+    const board = buildQueueBoard({
+      date: '2026-12-07',
+      now: today(9 * 60 + 40),
+      slots: SLOTS.slice(0, 6),
+      appointments: [
+        appt('09:00', { status: 'completed' }),
+        appt('09:30', { consultationStatus: 'in_progress', calledAt: new Date() }),
+        appt('10:00'),
+        appt('11:00'),
+      ],
+    });
+    const three = board.cells.find((c) => c.token === 3)!;
+    // Free 10:30 and 11:30, and token 5 (waiting) to swap with.
+    expect(moveTargets(board, three).map((c) => c.token)).toEqual([4, 5, 6]);
+    // Only a waiting token can move.
+    expect(moveTargets(board, board.cells[1])).toEqual([]);
+  });
+});
+
