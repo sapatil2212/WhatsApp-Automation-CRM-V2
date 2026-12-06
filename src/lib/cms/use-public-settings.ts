@@ -59,7 +59,7 @@ const DEFAULT_SETTINGS: PublicSettings = {
     },
   },
   contact_info: {
-    supportEmail: "support@chatnexgen.online",
+    supportEmail: "chatnexgen@gmail.com",
     salesEmail: "sales@chatnexgen.online",
     phone: "",
     address: "Pune, Maharashtra, India",

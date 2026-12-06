@@ -29,7 +29,7 @@ const DEFAULT_FOOTER = {
 };
 
 const DEFAULT_CONTACT = {
-  supportEmail: "support@chatnexgen.online",
+  supportEmail: "chatnexgen@gmail.com",
   salesEmail: "sales@chatnexgen.online",
   phone: "",
   address: "Pune, Maharashtra, India",

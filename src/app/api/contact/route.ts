@@ -11,7 +11,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Name and email are required." }, { status: 400 });
     }
 
-    const superAdmin = process.env.SUPER_ADMIN_USERNAME || "support@chatnexgen.online";
+    const superAdmin = process.env.SUPER_ADMIN_USERNAME || "chatnexgen@gmail.com";
 
     console.log(`
 === [NEW CONTACT INQUIRY RECEIVED] ===

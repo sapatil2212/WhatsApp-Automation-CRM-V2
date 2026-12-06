@@ -1,6 +1,6 @@
 "use client";
 
-import { MessageCircle, Trash2 } from "lucide-react";
+import { Trash2 } from "lucide-react";
 import { LegalContact, LegalLink, LegalList, LegalP, LegalPage, type LegalSection } from "@/components/marketing/legal-page";
 
 // Keep these steps true to the product: deletion is handled by our support
@@ -15,7 +15,7 @@ const SECTIONS: LegalSection[] = [
           ordered
           items={[
             <>
-              Email <LegalLink href="mailto:support@chatnexgen.online?subject=Data%20deletion%20request">support@chatnexgen.online</LegalLink> from the email address registered with your ChatNexGen account, with the subject <strong>&quot;Data deletion request&quot;</strong>. You can also message us on WhatsApp at the numbers below.
+              Email <LegalLink href="mailto:chatnexgen@gmail.com?subject=Data%20deletion%20request">chatnexgen@gmail.com</LegalLink> from the email address registered with your ChatNexGen account, with the subject <strong>&quot;Data deletion request&quot;</strong>. You can also message us on WhatsApp at the numbers below.
             </>,
             "Include your business name and the WhatsApp Business phone number connected to ChatNexGen, so we can find your account.",
             "We confirm that the request comes from the account owner. If it was sent from a different email address, we reply to your registered email address to confirm before deleting anything.",
@@ -68,13 +68,7 @@ const SECTIONS: LegalSection[] = [
     title: "Contact Support",
     content: (
       <>
-        <LegalContact
-          extra={
-            <p className="flex items-center gap-2">
-              <MessageCircle className="size-4 shrink-0 text-emerald-600" /> WhatsApp: +91 77458 68073 / +91 88305 53868
-            </p>
-          }
-        />
+        <LegalContact />
         <LegalP>
           See our <LegalLink href="/privacy-policy">Privacy Policy</LegalLink> for how we collect and use data.
         </LegalP>

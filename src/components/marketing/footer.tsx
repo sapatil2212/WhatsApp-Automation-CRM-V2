@@ -1,5 +1,6 @@
 "use client";
 
+import { COMPANY_CONTACT } from "@/lib/company-contact";
 import React from "react";
 import Link from "next/link";
 import { useMarketingTheme } from "@/components/marketing/marketing-theme-provider";
@@ -12,7 +13,6 @@ export function Footer() {
 
   const branding = settings.site_branding;
   const footer = settings.footer_details;
-  const contact = settings.contact_info;
 
   const productLinks = [
     { name: "Features", href: "/features" },
@@ -87,31 +87,27 @@ export function Footer() {
         </div>
 
         {/* Contact Us Column */}
-        <div className="col-span-1 space-y-4">
+        <div className="col-span-1 md:col-span-2 space-y-4">
           <h6 className="text-[10px] uppercase font-bold tracking-wider text-[var(--m-text-tertiary)]">Contact Us</h6>
           <ul className="space-y-2.5 text-xs text-[var(--m-text-muted)]">
             <li className="font-semibold text-[var(--m-text-secondary)]">{branding.siteName || "ChatNexGen"}</li>
             <li className="text-[11px] text-[var(--m-text-tertiary)]">{footer.companyName || "Brightwave Digital Products LLP"}</li>
-            <li>{contact.address}</li>
-            {contact.phone && <li>Phone: {contact.phone}</li>}
+            <li>
+              <span className="block text-[11px] text-[var(--m-text-tertiary)] font-medium">Registered office:</span>
+              {COMPANY_CONTACT.office}
+            </li>
+            <li>
+              <span className="block text-[11px] text-[var(--m-text-tertiary)] font-medium">Phone / WhatsApp:</span>
+              {COMPANY_CONTACT.phones.map((p) => (
+                <a key={p.href} href={p.href} className="block hover:text-emerald-400">{p.label}</a>
+              ))}
+            </li>
             <li className="pt-1">
               <span className="block text-[11px] text-[var(--m-text-tertiary)] font-medium">Help &amp; Support:</span>
-              <a href={`mailto:${contact.supportEmail}`} className="text-emerald-400 hover:underline">
-                {contact.supportEmail}
+              <a href={`mailto:${COMPANY_CONTACT.email}`} className="text-emerald-400 hover:underline">
+                {COMPANY_CONTACT.email}
               </a>
             </li>
-          </ul>
-        </div>
-
-        {/* Trust signals Column */}
-        <div className="col-span-1 space-y-4">
-          <h6 className="text-[10px] uppercase font-bold tracking-wider text-[var(--m-text-tertiary)]">Trust Signals</h6>
-          <ul className="space-y-2 text-[10px] text-[var(--m-text-muted)] font-semibold">
-            <li className="text-emerald-400">✓ Secure Platform</li>
-            <li className="text-emerald-400">✓ Data Encryption</li>
-            <li className="text-emerald-400">✓ Meta-Compliant</li>
-            <li className="text-emerald-400">✓ Role-Based Access</li>
-            <li className="text-emerald-400">✓ Business Support</li>
           </ul>
         </div>
       </div>

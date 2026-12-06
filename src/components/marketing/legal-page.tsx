@@ -3,7 +3,8 @@
 import { useEffect, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { ChevronDown, ChevronRight, Mail, MapPin, type LucideIcon } from "lucide-react";
+import { ChevronDown, ChevronRight, Mail, MapPin, Phone, type LucideIcon } from "lucide-react";
+import { COMPANY_CONTACT } from "@/lib/company-contact";
 import { cn } from "@/lib/utils";
 
 export interface LegalSection {
@@ -60,15 +61,24 @@ export function LegalContact({ team, extra }: { team?: string; extra?: ReactNode
   return (
     <div className="mt-1 grid gap-4 rounded-2xl border border-[var(--m-border-primary)] bg-[var(--m-bg-secondary)]/60 p-5 sm:grid-cols-2">
       <div className="space-y-1">
-        <p className="text-[14px] font-semibold text-[var(--m-text-heading)]">Brightwave Digital Products LLP</p>
+        <p className="text-[14px] font-semibold text-[var(--m-text-heading)]">{COMPANY_CONTACT.company}</p>
         <p className="text-[13px] text-[var(--m-text-secondary)]">Operators of ChatNexGen (chatnexgen.online)</p>
         {team && <p className="text-[13px] text-[var(--m-text-tertiary)]">{team}</p>}
       </div>
       <div className="space-y-2 text-[13px] text-[var(--m-text-secondary)]">
-        <p className="flex items-center gap-2"><MapPin className="size-4 shrink-0 text-emerald-600" /> Pune, Maharashtra, India</p>
+        <p className="flex items-start gap-2"><MapPin className="mt-0.5 size-4 shrink-0 text-emerald-600" /> <span><span className="font-medium">Registered office:</span> {COMPANY_CONTACT.office}</span></p>
         <p className="flex items-center gap-2">
           <Mail className="size-4 shrink-0 text-emerald-600" />
-          <LegalLink href="mailto:support@chatnexgen.online">support@chatnexgen.online</LegalLink>
+          <LegalLink href={`mailto:${COMPANY_CONTACT.email}`}>{COMPANY_CONTACT.email}</LegalLink>
+        </p>
+        <p className="flex items-start gap-2">
+          <Phone className="mt-0.5 size-4 shrink-0 text-emerald-600" />
+          <span>
+            {COMPANY_CONTACT.phones.map((p, i) => (
+              <span key={p.href}>{i > 0 && " / "}<LegalLink href={p.href}>{p.label}</LegalLink></span>
+            ))}
+            <span className="text-[var(--m-text-tertiary)]"> (phone &amp; WhatsApp)</span>
+          </span>
         </p>
         {extra}
       </div>

@@ -64,7 +64,7 @@ export default function SecurityPage() {
           </p>
           <div className="pt-2">
             <a
-              href="mailto:support@chatnexgen.online?subject=Security%20Architecture%20Inquiry"
+              href="mailto:chatnexgen@gmail.com?subject=Security%20Architecture%20Inquiry"
               className="inline-block bg-emerald-600 hover:bg-emerald-700 !text-white text-xs font-bold px-6 py-3 rounded-xl transition-colors cursor-pointer"
             >
               Contact Security Team

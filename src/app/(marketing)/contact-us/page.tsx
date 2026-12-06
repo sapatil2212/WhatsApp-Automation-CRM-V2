@@ -75,8 +75,8 @@ export default function ContactUsPage() {
             <Mail className="size-4 text-emerald-400 shrink-0" />
             <div>
               <span className="block font-bold text-[var(--m-text-primary)]">Email Support</span>
-              <a href="mailto:support@chatnexgen.online" className="hover:text-emerald-400 transition-colors">
-                support@chatnexgen.online
+              <a href="mailto:chatnexgen@gmail.com" className="hover:text-emerald-400 transition-colors">
+                chatnexgen@gmail.com
               </a>
             </div>
           </div>

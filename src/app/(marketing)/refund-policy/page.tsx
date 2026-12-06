@@ -28,7 +28,7 @@ const SECTIONS: LegalSection[] = [
         items={[
           "Each plan period is a one-time payment. To stop using ChatNexGen, simply do not renew when the period ends. You will not be charged again.",
           "Your workspace stays active until the end of the period you have already paid for.",
-          "To close your account and have your data deleted, email support@chatnexgen.online from your registered email address.",
+          "To close your account and have your data deleted, email chatnexgen@gmail.com from your registered email address.",
         ]}
       />
     ),
@@ -45,7 +45,7 @@ const SECTIONS: LegalSection[] = [
             "Your payment succeeded but your workspace was not activated, and we could not fix it within 2 business days of you telling us.",
           ]}
         />
-        <LegalP>Please request a refund within 14 days of the charge by emailing support@chatnexgen.online with your registered email and the payment reference.</LegalP>
+        <LegalP>Please request a refund within 14 days of the charge by emailing chatnexgen@gmail.com with your registered email and the payment reference.</LegalP>
       </>
     ),
   },
