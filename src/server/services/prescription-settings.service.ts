@@ -11,10 +11,26 @@ import { z } from 'zod';
 import { ForbiddenError, getLogger, NotFoundError, ValidationError, type AuthContext, type TenantDb } from '../kernel';
 
 const log = getLogger('prescription-settings');
-const ADMIN_BLOCKED = new Set(['receptionist', 'support']);
+const ADMIN_BLOCKED = new Set(['receptionist', 'support', 'doctor']);
 const assertAdmin = (ctx: AuthContext) => {
-  if (ADMIN_BLOCKED.has(ctx.role)) throw new ForbiddenError('You do not have permission to change prescription branding.');
+  if (ADMIN_BLOCKED.has(ctx.role) || ctx.doctorId) throw new ForbiddenError('You do not have permission to change prescription branding.');
 };
+
+/**
+ * What a doctor's own login may change here: only their own signature.
+ * Designation and registration number print on every prescription and stay
+ * with the clinic admin, like the clinic branding. Exported for tests.
+ */
+export function assertDoctorBrandingAllowed(ctx: Pick<AuthContext, 'role' | 'doctorId'>, doctorId: string, body: z.infer<typeof doctorBrandSchema>): void {
+  if (!ctx.doctorId) {
+    assertAdmin(ctx as AuthContext);
+    return;
+  }
+  if (ctx.doctorId !== doctorId) throw new ForbiddenError('You can only change your own signature.');
+  if (body.designation !== undefined || body.registrationNo !== undefined) {
+    throw new ForbiddenError('Ask the clinic admin to change your designation or registration number.');
+  }
+}
 
 async function requireClinic(db: TenantDb) {
   const clinic = await db.clinic.findFirst({ select: { id: true, tenantId: true, clinicName: true, address: true, city: true, state: true, pincode: true, phone: true, email: true, website: true } });
@@ -129,7 +145,7 @@ export const doctorBrandSchema = z.object({
 });
 
 export async function saveDoctorBranding(db: TenantDb, ctx: AuthContext, doctorId: string, body: z.infer<typeof doctorBrandSchema>) {
-  assertAdmin(ctx);
+  assertDoctorBrandingAllowed(ctx, doctorId, body);
   const clinic = await requireClinic(db);
   const doctor = await db.doctor.findFirst({ where: { id: doctorId, clinicId: clinic.id }, select: { id: true } });
   if (!doctor) throw new NotFoundError('Doctor');

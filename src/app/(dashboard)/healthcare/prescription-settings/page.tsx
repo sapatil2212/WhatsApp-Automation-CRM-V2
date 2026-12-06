@@ -9,6 +9,7 @@ import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { ConfirmationDialog } from '@/components/ui/confirmation-dialog';
 import { api } from '@/lib/campaigns/api';
+import { useAuth } from '@/hooks/use-auth';
 import { cn } from '@/lib/utils';
 
 interface Clinic { clinicName: string | null; address: string | null; phone: string | null; email: string | null; website: string | null; registrationNo: string | null; headerStyle: string; accentColor: string; footerText: string | null; hasLogo: boolean; hasStamp: boolean; updatedAt: string | null }
@@ -58,7 +59,115 @@ function Section({ title, description, children, className }: { title: string; d
   );
 }
 
+/**
+ * The clinic admin sets the branding and every doctor's details. A doctor's
+ * own login sees only their own signature (separate from the admin's setup),
+ * with the clinic branding shown read-only in the preview.
+ */
 export default function PrescriptionSettingsPage() {
+  const { user } = useAuth();
+  return user?.role === 'doctor' ? <DoctorSignatureSetup /> : <ClinicPrescriptionSettings />;
+}
+
+function DoctorSignatureSetup() {
+  const [data, setData] = useState<{ clinic: Clinic; doctors: Doctor[] } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [v, setV] = useState(0);
+  const [confirmRemove, setConfirmRemove] = useState(false);
+
+  const load = useCallback(async () => {
+    const r = await api<{ clinic: Clinic; doctors: Doctor[] }>('/api/healthcare/prescription-settings');
+    setData(r.data);
+    setV((x) => x + 1);
+  }, []);
+
+  useEffect(() => {
+    let live = true;
+    api<{ clinic: Clinic; doctors: Doctor[] }>('/api/healthcare/prescription-settings')
+      .then((r) => { if (live) setData(r.data); })
+      .catch((e: Error) => toast.error(e.message));
+    return () => { live = false; };
+  }, []);
+
+  const me = data?.doctors[0] ?? null;
+  const saveSignature = async (file: File | null) => {
+    if (!me) return;
+    if (file && file.size > MAX_IMAGE) return toast.error('Images must be 1 MB or smaller.');
+    setBusy(true);
+    try {
+      await api(`/api/healthcare/prescription-settings/doctors/${me.id}`, { method: 'PUT', json: { signature: file ? { mimeType: file.type, dataBase64: await toBase64(file) } : null } });
+      toast.success(file ? 'Signature saved. It appears on prescriptions you finalize from now on.' : 'Signature removed.');
+      await load();
+    } catch (e) {
+      toast.error((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (!data) {
+    return (
+      <div className="space-y-3">
+        <div className="h-12 w-72 animate-pulse rounded-lg bg-muted/60" />
+        <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_380px]"><div className="h-64 animate-pulse rounded-xl bg-muted/60" /><div className="h-96 animate-pulse rounded-xl bg-muted/60" /></div>
+      </div>
+    );
+  }
+  const { clinic } = data;
+  const logoSrc = clinic.hasLogo ? `/api/healthcare/prescription-settings/logo?v=${v}` : null;
+  const stampSrc = clinic.hasStamp ? `/api/healthcare/prescription-settings/stamp?v=${v}` : null;
+
+  return (
+    <div className="space-y-4 pb-16">
+      <div>
+        <h1 className="text-2xl font-bold tracking-tight">Prescription setup</h1>
+        <p className="text-sm text-muted-foreground">Your own signature, applied only to prescriptions you finalize. The clinic header, logo and stamp are set by your clinic admin.</p>
+      </div>
+      <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_380px]">
+        <div className="space-y-4">
+          {!me ? (
+            <p className="rounded-lg border border-dashed border-border p-4 text-center text-[13px] text-muted-foreground">Your doctor profile could not be found. Ask your clinic admin.</p>
+          ) : (
+            <Section title="Your signature" description="Sign on white paper, photograph it and crop tightly. A transparent PNG looks best.">
+              <div className="space-y-3">
+                <ImageSlot
+                  label="Digital signature"
+                  hint={me.signatureUpdatedAt ? `Updated ${new Date(me.signatureUpdatedAt).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' })}` : 'PNG or JPG, up to 1 MB.'}
+                  src={me.hasSignature ? `/api/healthcare/prescription-settings/doctors/${me.id}/signature?v=${v}` : null}
+                  busy={busy}
+                  icon={FileSignature}
+                  onPick={(f) => void saveSignature(f)}
+                  onRemove={() => setConfirmRemove(true)}
+                />
+                <dl className="grid grid-cols-[150px_minmax(0,1fr)] gap-y-1 text-[12px]">
+                  <dt className="text-muted-foreground">Registration no.</dt><dd>{me.registrationNo || <span className="text-amber-600 dark:text-amber-400">Not set — ask your clinic admin</span>}</dd>
+                  <dt className="text-muted-foreground">Designation</dt><dd>{me.designation || '—'}</dd>
+                </dl>
+              </div>
+            </Section>
+          )}
+        </div>
+        <aside className="space-y-2 lg:sticky lg:top-4">
+          <h2 className="text-sm font-semibold">Live preview</h2>
+          <RxPreview clinic={clinic} logoSrc={logoSrc} stampSrc={stampSrc} doctor={me} v={v} />
+          <p className="text-[11px] text-muted-foreground">Approximate layout of an A4 prescription. Sample patient and medicine shown.</p>
+        </aside>
+      </div>
+      <ConfirmationDialog
+        isOpen={confirmRemove}
+        onOpenChange={setConfirmRemove}
+        title="Remove your signature?"
+        description="Prescriptions you finalize will print without a signature until you upload a new one."
+        notes={['Prescriptions already signed keep their signature.']}
+        confirmText="Remove"
+        variant="destructive"
+        onConfirm={async () => { setConfirmRemove(false); await saveSignature(null); }}
+      />
+    </div>
+  );
+}
+
+function ClinicPrescriptionSettings() {
   const [clinic, setClinic] = useState<Clinic | null>(null);
   const [saved, setSaved] = useState<Record<string, string> | null>(null);
   const [doctors, setDoctors] = useState<Doctor[]>([]);

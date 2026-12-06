@@ -33,7 +33,7 @@ import {
   type MedicineLine,
   type Vitals,
 } from '@/lib/healthcare/prescription';
-import { ConflictError, ForbiddenError, NotFoundError, ValidationError, type AuthContext, type TenantDb } from '../kernel';
+import { ConflictError, ForbiddenError, NotFoundError, tenantDb, ValidationError, type AuthContext, type TenantDb } from '../kernel';
 import { CLINIC_TIME_ZONE } from './appointment.service';
 import { appointmentsChanged } from './appointment-board.service';
 import { todayIn } from './availability';
@@ -149,7 +149,8 @@ export async function ensurePatientProfile(db: TenantDb, tenantId: string, clini
   const existing = await db.patientProfile.findFirst({ where: { contactId } });
   if (existing) return existing;
   for (let attempt = 0; attempt < 5; attempt++) {
-    const count = await db.patientProfile.count();
+    // Codes are per clinic, so count clinic-wide even when `db` is narrowed to one doctor.
+    const count = await tenantDb(tenantId).patientProfile.count();
     const patientCode = `P-${String(count + 1 + attempt).padStart(6, '0')}`;
     try {
       return await db.patientProfile.create({
@@ -908,7 +909,8 @@ export async function finalizeConsultation(db: TenantDb, ctx: AuthContext, consu
   const day = todayIn(CLINIC_TIME_ZONE);
   const verifyToken = (keptNo && c.prescription.verifyToken) || crypto.randomBytes(16).toString('hex');
   for (let attempt = 0; attempt < 5; attempt++) {
-    const count = keptNo ? 0 : await db.prescription.count({ where: { status: 'finalized', prescriptionNo: { startsWith: prescriptionNumber(day, 0).slice(0, 10) } } });
+    // The sequence is per clinic: count clinic-wide even when `db` is narrowed to one doctor.
+    const count = keptNo ? 0 : await tenantDb(ctx.tenantId).prescription.count({ where: { status: 'finalized', prescriptionNo: { startsWith: prescriptionNumber(day, 0).slice(0, 10) } } });
     const number = keptNo ?? prescriptionNumber(day, count + 1 + attempt);
     // The domain the doctor is using (resolved by the controller), else the configured site URL, for the QR link.
     const base = (opts.origin ?? '').replace(/\/$/, '') || siteUrl();

@@ -16,7 +16,7 @@ import { z } from 'zod';
 
 import { buildQueueBoard, fromMinutes, maskPatientName, nextToCall, patientView, queueStateOf, toMinutes, toPublicBoard, type QueueBoard } from '@/lib/healthcare/live-queue';
 import { displayVersionOf, isValidQueueDisplayKey, parsePatientQueueKey, parseQueueDisplayKey, patientQueueKey, queueDisplayKey, queueDisplayRoom } from '@/lib/healthcare/queue-display-key';
-import { ConflictError, NotFoundError, systemDb, tenantDb, type AuthContext, type TenantDb } from '../kernel';
+import { ConflictError, ForbiddenError, NotFoundError, systemDb, tenantDb, type AuthContext, type TenantDb } from '../kernel';
 import { AppointmentService, CLINIC_TIME_ZONE } from './appointment.service';
 import { appointmentsChanged, moveQueueToken, moveTokenSchema, setQueueStatus } from './appointment-board.service';
 
@@ -126,6 +126,7 @@ export async function getLiveQueue(db: TenantDb, tenantId: string, q: z.infer<ty
  * first. Today only: a queue of another day can't be called.
  */
 export async function callNext(db: TenantDb, ctx: AuthContext, body: z.infer<typeof callNextSchema>, now = new Date()) {
+  if (ctx.doctorId && body.doctorId !== ctx.doctorId) throw new ForbiddenError('You can only call patients from your own queue.');
   const clinic = await requireClinic(db);
   const today = localNow(now, CLINIC_TIME_ZONE).date;
   const board = await doctorBoard(db, clinic.id, body.doctorId, today, now);

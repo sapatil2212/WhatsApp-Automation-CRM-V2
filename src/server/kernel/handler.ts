@@ -32,8 +32,10 @@ import {
   resolveAuthContext,
   type AuthContext,
 } from './auth-context';
-import { tenantDb, type TenantDb } from './db';
-import { InternalError, RateLimitError, ValidationError } from './errors';
+import { type TenantDb } from './db';
+import { dbFor } from './doctor-scope';
+import { ForbiddenError, InternalError, RateLimitError, ValidationError } from './errors';
+import { isDoctorApiAllowed } from '@/lib/auth/doctor-access';
 import { checkRateLimit, type RateLimitOptions } from '@/lib/rate-limit';
 import { logger } from './logger';
 import { normalizeError, validationErrorFromZod } from './normalize-error';
@@ -151,6 +153,18 @@ function queryToObject(request: NextRequest): Record<string, string | string[]> 
   return out;
 }
 
+/**
+ * A doctor's own login reaches only the routes on the doctor allowlist,
+ * whatever the proxy let through. Checked after the session is verified
+ * against the database, so it holds for every kernel route.
+ */
+export function assertRouteAllowedFor(ctx: AuthContext | null, method: string, path: string): void {
+  if (!ctx || (ctx.role !== 'doctor' && !ctx.doctorId)) return;
+  if (!isDoctorApiAllowed(method, path)) {
+    throw new ForbiddenError('This page is managed by the clinic admin.');
+  }
+}
+
 function validate<T>(schema: ZodType<T, ZodTypeDef, unknown> | undefined, value: unknown, label: string): T {
   if (!schema) return undefined as T;
   const parsed = schema.safeParse(value);
@@ -200,6 +214,8 @@ export function createHandler<
           }
         }
 
+        assertRouteAllowedFor(authContext, request.method, request.nextUrl.pathname);
+
         // ── rate limit ───────────────────────────────────────────────
         if (config.rateLimit) {
           const limiterKey = config.rateLimit.key
@@ -222,7 +238,8 @@ export function createHandler<
           : (undefined as TBody);
 
         // ── execute ──────────────────────────────────────────────────
-        const db = authContext ? tenantDb(authContext.tenantId) : null;
+        // A doctor's login gets the client narrowed to that doctor.
+        const db = authContext ? dbFor(authContext) : null;
 
         const raw = await config.handle({
           params,
@@ -311,6 +328,7 @@ export function createRawHandler<TMode extends AuthMode = 'public'>(config: {
         else if (config.auth === 'session') authContext = await resolveAuthContext();
         else if (config.auth === 'cron') requireCronSecret(request.headers.get('x-cron-secret'));
         else if (config.auth === 'superAdmin') await requireSuperAdmin();
+        assertRouteAllowedFor(authContext, request.method, request.nextUrl.pathname);
 
         const response = await config.handle({ request, ctx: authContext });
         logger.info('raw request completed', { status: response.status });

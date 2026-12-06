@@ -61,7 +61,8 @@ interface HeaderProps {
 
 export function Header({ onOpenSidebar }: HeaderProps) {
   const pathname = usePathname();
-  const { profile, signOut } = useAuth();
+  const { user, profile, signOut } = useAuth();
+  const isDoctor = user?.role === "doctor";
   const title = getPageTitle(pathname);
   const segment = getBusinessSegment(profile?.business_type);
 
@@ -88,7 +89,8 @@ export function Header({ onOpenSidebar }: HeaderProps) {
       </div>
 
       <div className="flex min-w-0 flex-1 justify-end px-1 sm:justify-center sm:px-2">
-        <GlobalSearch bookingsHref={`/${segment}/appointments`} setupHref={`/${segment}/setup`} />
+        {/* Search covers the whole workspace (contacts, inbox); a doctor's login has no access to it. */}
+        {!isDoctor && <GlobalSearch bookingsHref={`/${segment}/appointments`} setupHref={`/${segment}/setup`} />}
       </div>
 
       <div className="flex items-center gap-2.5">

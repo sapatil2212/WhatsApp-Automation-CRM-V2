@@ -71,6 +71,20 @@ const bottomNavItems = [
 
 const SUPPORT_EMAIL = "chatnexgen@gmail.com";
 
+/**
+ * A doctor's own login sees only their practice. The same routes are the
+ * only ones the proxy and API let a doctor reach (src/lib/auth/doctor-access.ts).
+ */
+const doctorNavItems: NavItem[] = [{ href: "/dashboard", label: "Dashboard", icon: LayoutDashboard }];
+const doctorPracticeItems: NavItem[] = [
+  { href: "/healthcare/appointments", label: "Appointments", icon: Calendar },
+  { href: "/healthcare/consultations", label: "Consultation", icon: Stethoscope },
+  { href: "/healthcare/live-queue", label: "Live Queue", icon: MonitorPlay },
+  { href: "/healthcare/patients", label: "Patients", icon: ClipboardList },
+  { href: "/healthcare/prescription-settings", label: "Prescription Setup", icon: FileSignature },
+];
+const doctorBottomItems = [{ href: "/settings", label: "Settings", icon: Settings }];
+
 interface SidebarProps {
   /** Controlled on mobile by the Header's hamburger button. Ignored on lg+. */
   open?: boolean;
@@ -79,7 +93,8 @@ interface SidebarProps {
 
 export function Sidebar({ open = false, onClose }: SidebarProps) {
   const pathname = usePathname();
-  const { profile, signOut } = useAuth();
+  const { user, profile } = useAuth();
+  const isDoctor = user?.role === "doctor";
   const totalUnread = useTotalUnread();
   const { mode } = useTheme();
   const isLight = mode === "light";
@@ -91,7 +106,7 @@ export function Sidebar({ open = false, onClose }: SidebarProps) {
 
   // Services, staff/doctors and AI behaviour are all managed inside
   // Business Setup now, so the business section stays short.
-  const dynamicNavItems: NavItem[] = [
+  const clinicNavItems: NavItem[] = [
     { href: `/${segment}/appointments`, label: isHealthcare ? "Appointments" : (term.bookingPluralLabel.length > 20 ? "Bookings" : term.bookingPluralLabel), icon: Calendar },
     ...(isHealthcare
       ? [
@@ -112,6 +127,9 @@ export function Sidebar({ open = false, onClose }: SidebarProps) {
     ...(isHealthcare ? [] : [{ href: `/${segment}/faqs`, label: "AI Knowledge Base", icon: HelpCircle }]),
     { href: `/${segment}/logs`, label: "AI Chat Logs", icon: History },
   ];
+  const mainItems = isDoctor ? doctorNavItems : navItems;
+  const dynamicNavItems = isDoctor ? doctorPracticeItems : clinicNavItems;
+  const footerItems = isDoctor ? doctorBottomItems : bottomNavItems;
 
   // Close the drawer when route changes — users opened it to navigate,
   // so once they pick a destination the drawer should get out of the way.
@@ -188,7 +206,7 @@ export function Sidebar({ open = false, onClose }: SidebarProps) {
         {/* Main navigation */}
         <nav className="flex-1 overflow-y-auto px-2.5 py-3 scrollbar-hover">
           <ul className="flex flex-col gap-0.5">
-            {navItems.map((item) => {
+            {mainItems.map((item) => {
               const isActive =
                 pathname === item.href ||
                 (item.href !== "/dashboard" && pathname.startsWith(item.href));
@@ -236,7 +254,7 @@ export function Sidebar({ open = false, onClose }: SidebarProps) {
           <div className="my-3 border-t border-sidebar-border/60" />
 
           <div className="px-2.5 mb-1.5 text-[10px] font-semibold text-sidebar-foreground/50 uppercase tracking-wider">
-            {isHealthcare ? "Clinic" : "Business"}
+            {isDoctor ? "My practice" : isHealthcare ? "Clinic" : "Business"}
           </div>
 
           <ul className="flex flex-col gap-0.5 mb-2">
@@ -262,9 +280,9 @@ export function Sidebar({ open = false, onClose }: SidebarProps) {
             })}
           </ul>
 
-          <ReviewsNavSection />
+          {!isDoctor && <ReviewsNavSection />}
 
-          {profile?.role === "admin" && (
+          {!isDoctor && profile?.role === "admin" && (
             <>
               <div className="my-3 border-t border-sidebar-border/60" />
               <div className="px-2.5 mb-1.5 text-[10px] font-semibold text-sidebar-foreground/50 uppercase tracking-wider">
@@ -306,7 +324,7 @@ export function Sidebar({ open = false, onClose }: SidebarProps) {
           <div className="my-3 border-t border-sidebar-border/60" />
 
           <ul className="flex flex-col gap-0.5">
-            {bottomNavItems.map((item) => {
+            {footerItems.map((item) => {
               const isActive = pathname.startsWith(item.href);
               return (
                 <li key={item.href}>

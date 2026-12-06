@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 import { createHandler, systemDb } from '@/server/kernel';
+import { adminNotifications } from '@/server/services/tenant-notifications';
 
 /**
  * Notification feed for the navbar bell: what happened in the workspace in
@@ -11,14 +12,37 @@ export const GET = createHandler({
   operation: 'notifications.list',
   auth: 'tenant',
   response: z.any(),
-  async handle({ ctx }) {
+  async handle({ ctx, db }) {
     const tenantId = ctx.tenantId;
     const since = new Date(Date.now() - 7 * 86_400_000);
+    // A doctor's login: only their own bookings (the client is doctor-scoped),
+    // never the clinic's inbox, contacts, campaigns or admin events.
+    if (ctx.doctorId) {
+      const own = await db.appointment.findMany({
+        where: { createdAt: { gte: since } },
+        select: { id: true, patientName: true, appointmentDate: true, appointmentTime: true, createdAt: true, status: true, remindersSent: true },
+        orderBy: { createdAt: 'desc' },
+        take: 20,
+      });
+      return {
+        items: own.map((a) => {
+          const token = (a.remindersSent as Record<string, unknown> | null)?.token;
+          return {
+            id: `a-${a.id}`,
+            type: 'booking',
+            title: `${a.status === 'cancelled' ? 'Cancelled appointment' : 'New appointment'}${token ? ` · Token ${token}` : ''}`,
+            body: `${a.patientName ?? 'Patient'} — ${a.appointmentDate.toISOString().slice(0, 10)} ${a.appointmentTime}`,
+            href: '/healthcare/appointments',
+            at: a.createdAt.toISOString(),
+          };
+        }),
+      };
+    }
     const [clinic, business] = await Promise.all([
       systemDb.clinic.findFirst({ where: { tenantId }, select: { id: true } }),
       systemDb.businessProfile.findFirst({ where: { tenantId }, select: { id: true, businessType: true } }),
     ]);
-    const [contacts, appts, enquiries, broadcasts, templates, unread] = await Promise.all([
+    const [contacts, appts, enquiries, broadcasts, templates, unread, notices] = await Promise.all([
       systemDb.contact.findMany({ where: { tenantId, createdAt: { gte: since } }, select: { id: true, name: true, phone: true, createdAt: true }, orderBy: { createdAt: 'desc' }, take: 10 }),
       clinic
         ? systemDb.appointment.findMany({
@@ -54,6 +78,7 @@ export const GET = createHandler({
         orderBy: { lastMessageAt: 'desc' },
         take: 8,
       }),
+      adminNotifications(db, since),
     ]);
     const bookingsHref = clinic ? '/healthcare/appointments' : `/${business?.businessType ?? 'business'}/appointments`;
     const items = [
@@ -93,6 +118,7 @@ export const GET = createHandler({
         href: `/campaigns/${b.id}`,
         at: b.updatedAt.toISOString(),
       })),
+      ...notices,
       ...templates.map((t) => ({ id: `t-${t.id}`, type: 'template', title: `Template ${t.status.toLowerCase()}: ${t.name}`, body: '', href: '/templates', at: t.updatedAt.toISOString() })),
     ]
       .sort((a, b) => b.at.localeCompare(a.at))

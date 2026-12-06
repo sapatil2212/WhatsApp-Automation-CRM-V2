@@ -214,7 +214,9 @@ function SlotPicker({ doctors, doctorId, setDoctorId, date, setDate, time, setTi
 // ── page ─────────────────────────────────────────────────────────────
 
 export default function AppointmentsPage() {
-  const { profile } = useAuth();
+  const { user, profile } = useAuth();
+  // Deleting appointments stays with the clinic admin (a doctor's login is refused by the API).
+  const canDelete = user?.role !== 'doctor';
   const tenantId = (profile as { tenant_id?: string; tenantId?: string } | null)?.tenant_id ?? (profile as { tenantId?: string } | null)?.tenantId;
 
   const [board, setBoard] = useState<Board | null>(null);
@@ -378,7 +380,7 @@ export default function AppointmentsPage() {
       ) : (
         <span className="size-7" aria-hidden />
       )}
-      <Button variant="ghost" size="icon-sm" className="text-muted-foreground hover:bg-destructive/10 hover:text-destructive" title="Delete" aria-label={`Delete ${r.patient.name || 'appointment'}`} onClick={() => setDeleting([r])}><Trash2 className="size-3.5" /></Button>
+      {canDelete && <Button variant="ghost" size="icon-sm" className="text-muted-foreground hover:bg-destructive/10 hover:text-destructive" title="Delete" aria-label={`Delete ${r.patient.name || 'appointment'}`} onClick={() => setDeleting([r])}><Trash2 className="size-3.5" /></Button>}
     </div>
   );  return (
     <div className="space-y-5">
@@ -439,7 +441,7 @@ export default function AppointmentsPage() {
           <span className="font-medium">{selected.size} selected</span>
           <div className="flex gap-2">
             <Button variant="outline" size="sm" onClick={() => setSelected(new Set())}>Clear</Button>
-            <Button variant="destructive" size="sm" className="gap-1.5" onClick={() => setDeleting(rows.filter((r) => selected.has(r.id)))}><Trash2 className="size-3.5" /> Delete selected</Button>
+            {canDelete && <Button variant="destructive" size="sm" className="gap-1.5" onClick={() => setDeleting(rows.filter((r) => selected.has(r.id)))}><Trash2 className="size-3.5" /> Delete selected</Button>}
           </div>
         </div>
       )}
@@ -659,7 +661,7 @@ export default function AppointmentsPage() {
             {detail && (
               <div className="flex gap-2 border-t border-border bg-muted/40 px-4 pt-4">
                 <Button variant="outline" className="flex-1 gap-1.5" onClick={() => setEditing(detail)}><Pencil className="size-4" /> Edit</Button>
-                <Button variant="outline" className="flex-1 gap-1.5 text-destructive hover:text-destructive" onClick={() => setDeleting([detail])}><Trash2 className="size-4" /> Delete</Button>
+                {canDelete && <Button variant="outline" className="flex-1 gap-1.5 text-destructive hover:text-destructive" onClick={() => setDeleting([detail])}><Trash2 className="size-4" /> Delete</Button>}
               </div>
             )}
             {detail?.status === 'scheduled' && (

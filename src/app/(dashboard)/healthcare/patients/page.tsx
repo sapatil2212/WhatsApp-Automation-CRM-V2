@@ -6,6 +6,7 @@ import { toast } from 'sonner';
 import { Activity, AlertTriangle, CalendarClock, ChevronLeft, ChevronRight, Download, Eye, Loader2, Pencil, Search, Trash2, UserPlus, Users, X } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
+import { useAuth } from '@/hooks/use-auth';
 import { Input } from '@/components/ui/input';
 import { ConfirmationDialog } from '@/components/ui/confirmation-dialog';
 import { api } from '@/lib/campaigns/api';
@@ -47,6 +48,8 @@ const csvCell = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`;
 
 export default function PatientsPage() {
   const router = useRouter();
+  // Deleting patient records stays with the clinic admin (a doctor's login is refused by the API).
+  const canDelete = useAuth().user?.role !== 'doctor';
   const [data, setData] = useState<Data | null>(null);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
@@ -218,7 +221,7 @@ export default function PatientsPage() {
           <span className="font-medium">{selected.size} selected</span>
           <div className="flex gap-2">
             <Button variant="outline" size="sm" onClick={() => setSelected(new Set())}>Clear</Button>
-            <Button variant="destructive" size="sm" className="gap-1.5" onClick={() => setDeleting(rows.filter((r) => selected.has(r.contactId)))}><Trash2 className="size-3.5" /> Delete selected</Button>
+            {canDelete && <Button variant="destructive" size="sm" className="gap-1.5" onClick={() => setDeleting(rows.filter((r) => selected.has(r.contactId)))}><Trash2 className="size-3.5" /> Delete selected</Button>}
           </div>
         </div>
       )}
@@ -297,7 +300,7 @@ export default function PatientsPage() {
                       <div className="flex justify-end gap-0.5">
                         <Button variant="ghost" size="icon-sm" className="text-muted-foreground hover:text-primary" title="Open health record" aria-label={`Open ${r.name}`} onClick={() => router.push(`/healthcare/patients/${r.contactId}`)}><Eye className="size-3.5" /></Button>
                         <Button variant="ghost" size="icon-sm" className="text-muted-foreground hover:text-primary" title="Edit medical profile" aria-label={`Edit ${r.name}`} onClick={() => router.push(`/healthcare/patients/${r.contactId}?tab=profile`)}><Pencil className="size-3.5" /></Button>
-                        <Button variant="ghost" size="icon-sm" className="text-muted-foreground hover:bg-destructive/10 hover:text-destructive" title="Delete" aria-label={`Delete ${r.name}`} onClick={() => setDeleting([r])}><Trash2 className="size-3.5" /></Button>
+                        {canDelete && <Button variant="ghost" size="icon-sm" className="text-muted-foreground hover:bg-destructive/10 hover:text-destructive" title="Delete" aria-label={`Delete ${r.name}`} onClick={() => setDeleting([r])}><Trash2 className="size-3.5" /></Button>}
                       </div>
                     </td>
                   </tr>

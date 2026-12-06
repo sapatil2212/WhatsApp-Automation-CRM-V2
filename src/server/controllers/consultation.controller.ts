@@ -6,7 +6,7 @@
 
 import { z } from 'zod';
 
-import { createHandler, createRawHandler, NotFoundError, systemDb, tenantDb, type AuthContext } from '../kernel';
+import { createHandler, createRawHandler, dbFor, NotFoundError, systemDb, type AuthContext } from '../kernel';
 import {
   assertClinical,
   autosaveConsultation,
@@ -180,8 +180,10 @@ export const consultationController = {
     params: idParams,
     response: loose,
     rateLimit: { limit: 10, windowMs: 60_000 },
-    async handle({ ctx, params }) {
+    async handle({ ctx, db, params }) {
       assertClinical(ctx as AuthContext);
+      // Delivery reads the prescription unscoped; confirm the caller may see it first.
+      if ((ctx as AuthContext).doctorId && !(await db.prescription.count({ where: { id: params.id } }))) throw new NotFoundError('Prescription');
       return deliverPrescription((ctx as AuthContext).tenantId, params.id, { manual: true, byUserId: (ctx as AuthContext).userId });
     },
   }),
@@ -191,7 +193,7 @@ export const consultationController = {
     auth: 'tenant',
     async handle({ request, ctx }) {
       const id = uuidAt(request, 3); // /api/healthcare/consultations/[id]/pdf
-      const bytes = await previewPdf(tenantDb(ctx!.tenantId), id);
+      const bytes = await previewPdf(dbFor(ctx!), id);
       return fileResponse(bytes, 'application/pdf', 'prescription-preview.pdf');
     },
   }),
@@ -202,7 +204,7 @@ export const consultationController = {
     async handle({ request, ctx }) {
       const id = uuidAt(request, 3); // /api/healthcare/prescriptions/[id]/pdf
       const download = new URL(request.url).searchParams.get('download') === '1';
-      const { data, fileName } = await readPrescriptionPdf(tenantDb(ctx!.tenantId), ctx!, id);
+      const { data, fileName } = await readPrescriptionPdf(dbFor(ctx!), ctx!, id);
       return fileResponse(data, 'application/pdf', fileName, !download);
     },
   }),
@@ -276,7 +278,7 @@ export const consultationController = {
     auth: 'tenant',
     async handle({ request, ctx }) {
       const id = uuidAt(request, 3); // /api/healthcare/documents/[id]
-      const doc = await readPatientDocument(tenantDb(ctx!.tenantId), ctx!, id);
+      const doc = await readPatientDocument(dbFor(ctx!), ctx!, id);
       return fileResponse(new Uint8Array(doc.data), doc.mimeType, doc.fileName, new URL(request.url).searchParams.get('download') !== '1');
     },
   }),
@@ -286,15 +288,15 @@ export const consultationController = {
   saveSettings: createHandler({ operation: 'rxSettings.save', auth: 'tenant', body: settingsSchema, response: loose, message: 'Prescription settings saved.', handle: ({ ctx, db, body }) => savePrescriptionSettings(db, ctx as AuthContext, body) }),
   setLogo: createHandler({ operation: 'rxSettings.logo', auth: 'tenant', body: z.object({ image: imageSchema.nullable() }), response: loose, handle: ({ ctx, db, body }) => setBrandImage(db, ctx as AuthContext, 'logo', body.image) }),
   setStamp: createHandler({ operation: 'rxSettings.stamp', auth: 'tenant', body: z.object({ image: imageSchema.nullable() }), response: loose, handle: ({ ctx, db, body }) => setBrandImage(db, ctx as AuthContext, 'stamp', body.image) }),
-  logo: createRawHandler({ operation: 'rxSettings.logo.read', auth: 'tenant', handle: async ({ ctx }) => { const i = await readBrandImage(tenantDb(ctx!.tenantId), 'logo'); return fileResponse(i.data, i.mimeType); } }),
-  stamp: createRawHandler({ operation: 'rxSettings.stamp.read', auth: 'tenant', handle: async ({ ctx }) => { const i = await readBrandImage(tenantDb(ctx!.tenantId), 'stamp'); return fileResponse(i.data, i.mimeType); } }),
+  logo: createRawHandler({ operation: 'rxSettings.logo.read', auth: 'tenant', handle: async ({ ctx }) => { const i = await readBrandImage(dbFor(ctx!), 'logo'); return fileResponse(i.data, i.mimeType); } }),
+  stamp: createRawHandler({ operation: 'rxSettings.stamp.read', auth: 'tenant', handle: async ({ ctx }) => { const i = await readBrandImage(dbFor(ctx!), 'stamp'); return fileResponse(i.data, i.mimeType); } }),
   saveDoctor: createHandler({ operation: 'rxSettings.doctor', auth: 'tenant', params: idParams, body: doctorBrandSchema, response: loose, handle: ({ ctx, db, params, body }) => saveDoctorBranding(db, ctx as AuthContext, params.id, body) }),
   signature: createRawHandler({
     operation: 'rxSettings.signature.read',
     auth: 'tenant',
     async handle({ request, ctx }) {
       const id = uuidAt(request, 4); // /api/healthcare/prescription-settings/doctors/[id]/signature
-      const i = await readDoctorSignature(tenantDb(ctx!.tenantId), id);
+      const i = await readDoctorSignature(dbFor(ctx!), id);
       return fileResponse(i.data, i.mimeType);
     },
   }),

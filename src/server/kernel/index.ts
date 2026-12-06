@@ -53,6 +53,8 @@ export {
 
 export { scoped, systemDb, tenantDb, type TenantDb } from './db';
 
+export { DOCTOR_RULES, dbFor, doctorDb } from './doctor-scope';
+
 export { TENANT_SCOPES, getTenantScope, type TenantScope } from './tenant-scope';
 
 export {

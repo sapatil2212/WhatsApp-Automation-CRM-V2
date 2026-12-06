@@ -16,6 +16,7 @@ import { cookies } from 'next/headers';
 
 import { rotateRefreshToken, verifyAccessToken, verifySuperAdminToken } from '@/lib/auth';
 import { getSessionState, isSessionUsable, touchSession } from '@/lib/auth-sessions';
+import { isDoctorRole } from '@/lib/auth/doctor-access';
 
 import { systemDb } from './db';
 import { ForbiddenError, InternalError, TenantContextMissingError, UnauthenticatedError } from './errors';
@@ -33,6 +34,11 @@ export interface AuthContext {
   readonly profileId: string;
   /** Sign-in session of this request; null for a token issued before sessions were tracked. */
   readonly sessionId?: string | null;
+  /**
+   * Set only for a doctor's own login (role "doctor"): the Doctor row it is
+   * linked to. Requests carrying it get the doctor-scoped database client.
+   */
+  readonly doctorId?: string | null;
 }
 
 /** Identity without a tenant — used by routes that run pre-provisioning. */
@@ -133,6 +139,8 @@ export async function resolveAuthContext(): Promise<AuthContext | null> {
     throw new TenantContextMissingError();
   }
 
+  const doctorId = isDoctorRole(principal.role) ? await linkedDoctorId(principal.userId, profile.tenantId) : null;
+
   const context: AuthContext = {
     userId: principal.userId,
     email: principal.email,
@@ -140,12 +148,31 @@ export async function resolveAuthContext(): Promise<AuthContext | null> {
     tenantId: profile.tenantId,
     profileId: profile.id,
     sessionId: principal.sessionId ?? null,
+    doctorId,
   };
 
   if (cached) cached.__authContext = context;
   setRequestIdentity({ userId: context.userId, tenantId: context.tenantId });
 
   return context;
+}
+
+/**
+ * The Doctor row a doctor's login is linked to, within the tenant. A doctor
+ * login without one (the admin removed the doctor, or the link) has no data
+ * it may see, so it is refused rather than given the clinic-wide client.
+ */
+async function linkedDoctorId(userId: string, tenantId: string): Promise<string> {
+  // systemDb justification: resolving which doctor a login belongs to is
+  // part of identity resolution, before any scoped client exists.
+  const doctor = await systemDb.doctor
+    .findFirst({ where: { userId, clinic: { tenantId } }, select: { id: true } })
+    .catch((error: unknown) => {
+      log.error('doctor login lookup failed', { err: error });
+      return null;
+    });
+  if (!doctor) throw new ForbiddenError('This doctor login is not linked to a doctor profile. Ask the clinic admin to restore access.');
+  return doctor.id;
 }
 
 export async function requireAuthContext(): Promise<AuthContext> {

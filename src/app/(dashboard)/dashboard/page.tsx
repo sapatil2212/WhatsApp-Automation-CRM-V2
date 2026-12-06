@@ -10,6 +10,7 @@ import {
 import { Button } from '@/components/ui/button';
 import { AreaChart, BarList, Donut } from '@/components/dashboard/charts';
 import { BookingLinkCard } from '@/components/booking/booking-link-card';
+import { DoctorDashboard } from '@/components/doctor/doctor-dashboard';
 import { useAuth } from '@/hooks/use-auth';
 import { useTenantEvents } from '@/hooks/use-tenant-events';
 
@@ -85,7 +86,13 @@ function Skeleton() {
   );
 }
 
+/** A doctor's own login gets their practice dashboard; everyone else the workspace one. */
 export default function DashboardPage() {
+  const { user } = useAuth();
+  return user?.role === 'doctor' ? <DoctorDashboard /> : <WorkspaceDashboard />;
+}
+
+function WorkspaceDashboard() {
   const { profile } = useAuth();
   const [range, setRange] = useState(30);
   const [data, setData] = useState<Overview | null>(null);

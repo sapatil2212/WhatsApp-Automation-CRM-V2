@@ -147,7 +147,10 @@ app.prepare().then(() => {
         }
         const profile = await prisma.profile.findUnique({ where: { userId: payload.userId }, select: { tenantId: true } });
         if (profile && profile.tenantId === tenantId) {
-          socket.join(tenantId);
+          // A doctor's own login gets only clinical pings (appointments
+          // changed), never the tenant room's inbox messages and admin
+          // notifications. See src/lib/realtime.ts CLINICAL_EVENTS.
+          socket.join(payload.role === "doctor" ? `clinical:${tenantId}` : tenantId);
           if (payload.sid) socket.join(`session:${payload.sid}`);
         }
       } catch {

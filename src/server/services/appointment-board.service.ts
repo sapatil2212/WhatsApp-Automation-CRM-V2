@@ -18,7 +18,7 @@ import type { Prisma } from '@prisma/client';
 import { z } from 'zod';
 
 import { triggerRealtimeEvent } from '@/lib/realtime';
-import { ConflictError, NotFoundError, ValidationError, type TenantDb } from '../kernel';
+import { ConflictError, NotFoundError, tenantDb, ValidationError, type TenantDb } from '../kernel';
 import { AppointmentService, CLINIC_TIME_ZONE } from './appointment.service';
 import { todayIn } from './availability';
 import { assignToken, bookingRef, pretty, prettyTime } from './booking-notify';
@@ -289,10 +289,15 @@ export async function createFromBoard(db: TenantDb, ctx: { tenantId: string; use
   if (body.whatsappConsent && !phone) throw new ValidationError('Add a WhatsApp number to send WhatsApp updates.');
 
   let contactId: string;
-  const existing = phone ? await db.contact.findFirst({ where: { phone }, select: { id: true, name: true } }) : null;
+  // The phone is unique per tenant, so a booking must attach to the
+  // existing contact even when the caller's client cannot list it (a
+  // doctor sees only their own patients until this booking makes this
+  // person one). Only the id and name are read.
+  const contacts = tenantDb(ctx.tenantId).contact;
+  const existing = phone ? await contacts.findFirst({ where: { phone }, select: { id: true, name: true } }) : null;
   if (existing) {
     contactId = existing.id;
-    if (!existing.name) await db.contact.updateMany({ where: { id: existing.id }, data: { name: body.name } });
+    if (!existing.name) await contacts.updateMany({ where: { id: existing.id }, data: { name: body.name } });
   } else {
     contactId = (
       await db.contact.create({

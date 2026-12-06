@@ -87,6 +87,7 @@ export const TENANT_SCOPES: Readonly<Record<ModelName, TenantScope>> = {
   DripSequence: direct(),
   DripEnrollment: direct(),
   PatientProfile: direct(),
+  TenantNotification: direct(),
   Consultation: direct(),
   ConsultationTranscript: direct(),
   Prescription: direct(),

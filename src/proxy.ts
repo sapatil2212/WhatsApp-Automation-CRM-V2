@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from 'next/server'
 import { jwtVerify } from 'jose'
 
 import { isUnknownTopLevelPath } from '@/lib/routing/top-level-routes'
+import { isDoctorApiAllowed, isDoctorPageAllowed, isDoctorRole } from '@/lib/auth/doctor-access'
 import { isSessionRevokedLocally } from '@/lib/session-revocations'
 
 const JWT_SECRET = new TextEncoder().encode(process.env.JWT_SECRET || 'chatnexgen_jwt_access_secret_2026_key_v1')
@@ -116,7 +117,27 @@ export async function proxy(request: NextRequest) {
     return clearResponse
   }
 
-  // 6. API routes protection (exclude webhooks)
+  // 6. A doctor's own login reaches only the doctor dashboard and its APIs.
+  // Kernel routes check this again against the database; this gate also
+  // covers the older routes that read the JWT themselves.
+  if (user && isDoctorRole(user.role)) {
+    if (path.startsWith('/api/')) {
+      if (!isDoctorApiAllowed(request.method, path)) {
+        return NextResponse.json(
+          // Same envelope as kernel errors, so every client shows the message.
+          { success: false, message: 'This page is managed by the clinic admin.', data: null, error: { code: 'FORBIDDEN' } },
+          { status: 403 }
+        )
+      }
+    } else if (!isDoctorPageAllowed(path)) {
+      const url = request.nextUrl.clone()
+      url.pathname = '/dashboard'
+      url.search = ''
+      return NextResponse.redirect(url)
+    }
+  }
+
+  // 7. API routes protection (exclude webhooks)
   if (!user && path.startsWith('/api/whatsapp/') && !path.includes('/webhook')) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   }

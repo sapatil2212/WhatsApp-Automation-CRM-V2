@@ -2,13 +2,14 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
-import { CalendarClock, CalendarOff, Camera, Check, ChevronLeft, ChevronRight, Loader2, Plus, Save, Trash2, UserRound, Wallet, X } from 'lucide-react';
+import { CalendarClock, CalendarOff, Camera, Check, ChevronLeft, ChevronRight, KeyRound, Loader2, Plus, Save, Trash2, UserRound, Wallet, X } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { defaultSchedule, describeDay, summarize, validateSchedule, WEEKDAYS, type WeeklySchedule } from '@/lib/healthcare/schedule';
 import { cn } from '@/lib/utils';
+import { DoctorLoginAccess } from './doctor-login-access';
 import { ScheduleEditor } from './schedule-editor';
 import { api, type Department, type DirectoryDoctor } from './api';
 
@@ -62,6 +63,7 @@ const STEPS = [
   { id: 'practice', title: 'Contact & fees', sub: 'Departments, fee', icon: Wallet },
   { id: 'schedule', title: 'Availability', sub: 'Weekly sessions', icon: CalendarClock },
   { id: 'leaves', title: 'Leave & review', sub: 'Days off, summary', icon: CalendarOff },
+  { id: 'access', title: 'Login access', sub: 'Doctor sign-in', icon: KeyRound },
 ] as const;
 type StepId = (typeof STEPS)[number]['id'];
 
@@ -227,7 +229,7 @@ export function DoctorFormModal({
 
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 sm:items-center sm:p-4" role="dialog" aria-modal="true" aria-labelledby="doctor-modal-title" onMouseDown={(e) => e.target === e.currentTarget && !saving && onClose()}>
-      <div className="flex max-h-[95dvh] w-full max-w-4xl flex-col overflow-hidden rounded-t-2xl bg-popover text-popover-foreground shadow-2xl ring-1 ring-foreground/10 sm:max-h-[calc(100dvh-2rem)] sm:rounded-xl">
+      <div className="flex h-[95dvh] w-full max-w-4xl flex-col overflow-hidden rounded-t-2xl bg-popover text-popover-foreground shadow-2xl ring-1 ring-foreground/10 sm:h-[min(56rem,calc(100dvh-2rem))] sm:rounded-xl">
         {/* Header */}
         <div className="flex shrink-0 items-center justify-between gap-3 border-b border-border px-5 py-3">
           <div className="min-w-0">
@@ -238,7 +240,7 @@ export function DoctorFormModal({
         </div>
 
         {/* Steps */}
-        <ol className="grid shrink-0 grid-cols-4 gap-1.5 border-b border-border px-5 py-2.5" aria-label="Steps">
+        <ol className="grid shrink-0 grid-cols-5 gap-1.5 border-b border-border px-5 py-2.5" aria-label="Steps">
           {STEPS.map((s, i) => {
             const done = i < step;
             const on = i === step;
@@ -413,6 +415,10 @@ export function DoctorFormModal({
                 </ul>
               </aside>
             </div>
+          )}
+
+          {current === 'access' && (
+            <DoctorLoginAccess doctorId={doctor?.id ?? null} doctorName={form.name.trim() || doctor?.name || ''} defaultEmail={form.email.trim()} defaultPhone={form.phone.trim()} />
           )}
         </div>
 

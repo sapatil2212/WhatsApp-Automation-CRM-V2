@@ -6,8 +6,9 @@ import { getSocket } from "@/lib/socket";
 
 export function useTotalUnread(): number {
   const [total, setTotal] = useState(0);
-  const { profile } = useAuth();
-  const tenantId = (profile as any)?.tenant_id || (profile as any)?.tenantId;
+  const { user, profile } = useAuth();
+  // Doctors' own logins have no inbox.
+  const tenantId = user?.role === "doctor" ? null : (profile as any)?.tenant_id || (profile as any)?.tenantId;
 
   const fetchUnreadCount = useCallback(async () => {
     try {
