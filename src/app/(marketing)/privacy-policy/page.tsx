@@ -39,6 +39,68 @@ const SECTIONS: LegalSection[] = [
     ),
   },
   {
+    id: "meta-data",
+    title: "Data We Receive from Meta",
+    content: (
+      <>
+        <LegalP>When you connect a WhatsApp Business Account, Meta gives ChatNexGen access to it through the WhatsApp Business Platform (Cloud API). Through that access we receive and store, for your account only:</LegalP>
+        <LegalList
+          items={[
+            "Your WhatsApp Business Account ID, phone number ID and display phone number, and the access token Meta issues for them (stored encrypted).",
+            "Messages your customers send to your business number, with their WhatsApp phone number and profile name.",
+            "Delivery and read status of the messages you send, and the approval status of your message templates.",
+          ]}
+        />
+        <LegalP>We use this data only to provide the Platform to you: showing your inbox, sending the messages and replies you or your automations create, and reporting on them. We do not sell it, use it for advertising, or share it with other ChatNexGen customers.</LegalP>
+      </>
+    ),
+  },
+  {
+    id: "customer-data",
+    title: "Your Customers’ and Patients’ Data",
+    content: (
+      <>
+        <LegalP>Businesses use ChatNexGen to manage their own customers. For that data, the business is the data controller and ChatNexGen processes it on the business’s behalf and instructions. Depending on the features a business uses, this can include contact details, conversation history, bookings and appointments, and for clinics, patient profiles, consultation notes, prescriptions and uploaded medical documents.</LegalP>
+        <LegalP>Health information is visible only to the clinic’s own staff accounts and, where a clinic gives a doctor their own login, only to the patients of that doctor. Customers and patients who want their data corrected or deleted should contact the business directly; see our <LegalLink href="/data-deletion">Data Deletion Instructions</LegalLink>.</LegalP>
+      </>
+    ),
+  },
+  {
+    id: "ai",
+    title: "AI Processing",
+    content: (
+      <>
+        <LegalP>Some features use AI models to read and write text for you, for example suggested and automatic WhatsApp replies, template review, and, for clinics, turning a doctor’s dictation into consultation notes and draft prescriptions. To do this, the relevant message text, business information or dictation is sent to our AI providers (Anthropic, Google Gemini and OpenRouter) through their APIs.</LegalP>
+        <LegalP>Voice recordings are sent only to be transcribed and are not stored by ChatNexGen. AI output is a draft: a doctor must review and approve every prescription before it is signed and sent.</LegalP>
+      </>
+    ),
+  },
+  {
+    id: "service-providers",
+    title: "Service Providers",
+    content: (
+      <>
+        <LegalP>We share data only with the providers we need to run the Platform, and only for that purpose:</LegalP>
+        <LegalList
+          items={[
+            "Meta Platforms, to send and receive WhatsApp messages.",
+            "Anthropic, Google and OpenRouter, for the AI features described above.",
+            "Razorpay, to process subscription payments (we never see or store full card details).",
+            "Our hosting and email providers, to store data and send account emails such as verification codes and login details.",
+            "Google Sheets, only if you choose to connect it.",
+          ]}
+        />
+      </>
+    ),
+  },
+  {
+    id: "retention",
+    title: "Data Retention",
+    content: (
+      <LegalP>We keep your data for as long as your account is active, so the Platform keeps working for you. When you ask us to delete it, we delete it within 7 working days (see <LegalLink href="/data-deletion">Data Deletion Instructions</LegalLink>), except records we must keep by law, such as invoices and payment records, which are kept only for the period the law requires. Sign-ups that are never verified are removed automatically.</LegalP>
+    ),
+  },
+  {
     id: "cookies",
     title: "Cookies & Tracking Technologies",
     content: (
@@ -110,7 +172,7 @@ export default function PrivacyPolicyPage() {
       icon={Shield}
       badge="Legal document"
       title="Privacy Policy"
-      meta="Last updated: November 2026"
+      meta="Last updated: December 2026"
       sections={SECTIONS}
       intro={
         <>

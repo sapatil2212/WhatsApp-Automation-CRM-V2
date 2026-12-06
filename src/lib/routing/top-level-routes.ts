@@ -11,7 +11,7 @@ export const TOP_LEVEL_ROUTES: ReadonlySet<string> = new Set([
   'customer-stories', 'dashboard', 'data-deletion', 'enterprise', 'features', 'flows', 'forgot-password', 'healthcare',
   'inbox', 'integrations', 'login', 'pipelines', 'pricing', 'privacy-policy', 'qr', 'queue', 'refund-policy', 'review', 'reviews',
   'security', 'sequences', 'settings', 'shared-team-inbox', 'shipping-policy', 'signup', 'subscription', 'super-admin',
-  'templates', 'terms-and-conditions', 'terms-of-service', 'verify', 'whatsapp-marketing',
+  'templates', 'terms', 'terms-and-conditions', 'terms-of-service', 'verify', 'whatsapp-marketing',
 ]);
 
 /**

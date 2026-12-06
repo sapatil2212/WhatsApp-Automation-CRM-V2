@@ -26,6 +26,7 @@ export function Footer() {
     { name: "Contact Us", href: "/contact-us" },
     { name: "Privacy Policy", href: "/privacy-policy" },
     { name: "Terms & Conditions", href: "/terms-and-conditions" },
+    { name: "Data Deletion", href: "/data-deletion" },
     { name: "Refund Policy", href: "/refund-policy" },
     { name: "Shipping & Delivery", href: "/shipping-policy" },
   ];
