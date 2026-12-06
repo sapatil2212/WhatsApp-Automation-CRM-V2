@@ -785,7 +785,7 @@ const T = {
   timeTaken: { en: (t: string) => `${t} isn't available. `, hi: (t: string) => `${t} khaali nahi hai. ` },
   cancelled: { en: 'No problem, I have stopped the booking. 🙏 Just message me whenever you want to book.', hi: 'Koi baat nahi, booking rok di hai. 🙏 Jab bhi appointment chahiye, message kar dijiye.' },
   noDoctors: { en: "Sorry, online booking isn't available right now. Our team will help you shortly. 🙏", hi: 'Maaf kijiye, abhi online booking available nahi hai. Hamari team jaldi aapki madad karegi. 🙏' },
-  didntGet: { en: 'Just to be sure I get this right — ', hi: 'Bas sahi samajhne ke liye — ' },
+  didntGet: { en: 'Just to confirm — ', hi: 'Bas confirm karne ke liye — ' },
   skipAfter: {
     en: (d: string) => `No problem! 😊 I'll check the next available dates after ${d}. `,
     hi: (d: string) => `Koi baat nahi! 😊 ${d} ke baad ki available dates dekhte hain. `,
@@ -815,6 +815,11 @@ const T = {
   noUpcoming: {
     en: "I couldn't find any upcoming appointment booked from this number. 🤔 Would you like to book a new one? Just say *book appointment*.",
     hi: 'Is number se koi upcoming appointment nahi mila. 🤔 Naya appointment book karna ho to *book appointment* likhiye.',
+  },
+  cancelWhich: { en: 'Sure 🙂 Which one would you like to cancel?', hi: 'Zaroor 🙂 Kaunsa cancel karna hai?' },
+  thisNewBooking: {
+    en: (doc: string) => `The new booking we're making now${doc ? ` (${doc})` : ''}`,
+    hi: (doc: string) => `Abhi wali nayi booking${doc ? ` (${doc})` : ''}`,
   },
   pickAppt: {
     en: (what: string) => `Which appointment would you like to ${what}?`,
@@ -1435,15 +1440,41 @@ export async function startManage(data: FlowData, mode: 'cancel' | 'reschedule',
 async function continueManage(s: WizardState, raw: string, data: FlowData): Promise<FlowResult | null> {
   const t = raw.trim().toLowerCase();
   if (s.awaiting === 'confirm_cancel') {
-    if (/^(1|1️⃣|y|yes|yeah|ok|okay|confirm|haan|han|ha|ji|cancel|cancel it|cancel karo)\b/.test(t)) return { kind: 'cancel', state: s };
-    if (/^(2|2️⃣|n|no|nope|nahi|nahin|keep|rehne do)\b/.test(t)) return { kind: 'exit', text: T.keepAppt[s.lang] };
+    if (/^(1|1️⃣|y|yes|yeah|ok|okay|confirm|haan|han|ha|ho|hoy|ji|cancel|cancel it|cancel karo|cancel kara)(?![\p{L}])/iu.test(t) || /^(हो|होय|हाँ|हां|जी)/.test(t)) return { kind: 'cancel', state: s };
+    if (/^(2|2️⃣|n|no|nope|nahi|nahin|nako|keep|rehne do|rahu de)(?![\p{L}])/iu.test(t) || /^(नको|नाही|नहीं)/.test(t)) return { kind: 'exit', text: T.keepAppt[s.lang] };
     return { kind: 'reply', text: `${T.didntGet[s.lang]}${T.confirmCancel[s.lang](s.targetLabel ?? '')}`, state: s };
   }
   const list = (await data.upcoming?.()) ?? [];
+  // "Which one to cancel?" also offered the new booking in progress.
+  const n = optionNumber(raw);
+  if (s.options?.includes(NEW_BOOKING) && ((n !== null && s.options[n - 1] === NEW_BOOKING) || NEW_BOOKING_WORDS.test(t))) {
+    return { kind: 'exit', text: T.cancelled[s.lang] };
+  }
   const ordered = (s.options ?? []).map((id) => list.find((a) => a.id === id)).filter((a): a is UpcomingAppointment => Boolean(a));
-  const pick = pickOption(raw, ordered, (a) => `${a.ref} ${a.doctorName ?? ''}`);
+  const pick = n !== null ? (list.find((a) => a.id === s.options?.[n - 1]) ?? null) : pickOption(raw, ordered, (a) => `${a.ref} ${a.doctorName ?? ''}`);
   if (!pick) return null;
   return beginManage(s, pick, data);
+}
+
+/** Option id for "the new booking I'm making now" in the which-to-cancel list. */
+const NEW_BOOKING = 'new-booking';
+const NEW_BOOKING_WORDS = /(?<!\p{L})(?:new|this booking|navin|navi|nayi|naya|abhi wali|aatachi|hi booking|ही बुकिंग|नवीन|नई)(?!\p{L})/iu;
+
+/**
+ * "Appointment cancel karaychi ahe" in the middle of a booking. With
+ * upcoming appointments it is ambiguous — one of those, or the booking being
+ * made now? — so ask once, listing both. Without any, stop the booking.
+ */
+async function cancelDuringBooking(s: WizardState, data: FlowData): Promise<FlowResult> {
+  const list = (await data.upcoming?.()) ?? [];
+  if (!list.length) return { kind: 'exit', text: T.cancelled[s.lang] };
+  const lines = list.map((a, i) => `${num(i)} ${apptLabel(a, s.lang, data.today)} · ${a.ref}`);
+  lines.push(`${num(list.length)} ${T.thisNewBooking[s.lang](s.doctorName ? drName(s.doctorName) : '')}`);
+  return {
+    kind: 'reply',
+    text: `${T.cancelWhich[s.lang]}\n\n${lines.join('\n')}`,
+    state: { ...s, mode: 'cancel', awaiting: 'appointment', options: [...list.map((a) => a.id), NEW_BOOKING] },
+  };
 }
 
 // ── public API ───────────────────────────────────────────────────────
@@ -1501,10 +1532,14 @@ export async function advance(state: WizardState, input: string, data: FlowData,
     }
   }
 
+  // "Cancel" while booking: an existing appointment, or this new booking?
+  const booking = s.mode !== 'reschedule' && s.mode !== 'cancel';
+  if (booking && (isCancel(raw.toLowerCase()) || isCancelRequest(raw))) return cancelDuringBooking(s, data);
   if (isCancel(raw.toLowerCase())) return { kind: 'exit', text: s.mode === 'reschedule' ? T.keepAppt[s.lang] : T.cancelled[s.lang] };
 
   const ctx = await loadCtx(data);
   const ex = await extractAll(raw, s, ctx, data, false);
+  if (booking && ex.intents?.includes('CANCEL_APPOINTMENT')) return cancelDuringBooking(s, data);
   if (ex.stop) return { kind: 'exit', text: s.mode === 'reschedule' ? T.keepAppt[s.lang] : T.cancelled[s.lang] };
   const { learned, note, skipped } = apply(s, ex, ctx, data.today);
 

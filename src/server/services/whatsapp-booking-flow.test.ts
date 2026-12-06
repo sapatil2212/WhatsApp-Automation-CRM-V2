@@ -251,7 +251,7 @@ describe('side questions, mistakes, cancel', () => {
     let r = reply(await startWizard(d, 'book appointment'));
     r = reply(await advance(r.state, 'Riya 30', d));
     const miss = reply(await advance(r.state, 'hmm', d));
-    expect(miss.text).toContain('Just to be sure I get this right — which *department*');
+    expect(miss.text).toContain('Just to confirm — which *department*');
     expect(miss.text).not.toMatch(/didn't (quite )?(get|understand)|invalid/i);
     const miss2 = reply(await advance(miss.state, 'umm', d));
     expect((await advance(miss2.state, 'ok', d)).kind).toBe('release');
@@ -596,5 +596,74 @@ describe('Marathi and Hindi day words', () => {
     expect(extractRules('dr swapnil udya aet ka', ctx).date).toBe('2026-11-20');
     expect(extractRules('mala somvari appointment pahije', ctx).date).toBe('2026-11-23');
     expect(extractRules('somvar te budhvar jamnar nahi', ctx).unavailable).toEqual(['2026-11-23', '2026-11-24', '2026-11-25']);
+  });
+});
+
+describe('"cancel" in the middle of a booking', () => {
+  const existing = { id: 'appt-1', ref: 'APT-261207-AB12C', doctorId: 'doc-ana', doctorName: 'Ana Rao', departmentId: 'd-skin', date: '2026-11-23', time: '10:00', patientName: 'Riya', patientAge: '30' };
+  const withExisting = () => data({ upcoming: async () => [existing] });
+
+  it('"appointment cancel karaychi ahe" asks which one — the existing appointment or this new booking', async () => {
+    const { last } = await chat('book appointment', ['Riya 30', '1', 'appointment cancel karaychi ahe'], withExisting());
+    const r = reply(last);
+    expect(r.text).toContain('Which one would you like to cancel?');
+    expect(r.text).toContain('*Dr. Ana Rao* on *Mon, 23 Nov at 10:00 AM*');
+    expect(r.text).toContain("2️⃣ The new booking we're making now (Dr. Swapnil Patil)");
+    expect(r.text).not.toContain('date'); // never the booking question again
+    expect(r.state).toMatchObject({ mode: 'cancel', awaiting: 'appointment' });
+  });
+
+  it('picking the existing appointment asks to confirm cancelling it; "ho" cancels it', async () => {
+    const d = withExisting();
+    const { last } = await chat('book appointment', ['Riya 30', '1', 'appointment cancel karaychi ahe', '1'], d);
+    const confirm = reply(last);
+    expect(confirm.state).toMatchObject({ awaiting: 'confirm_cancel', targetId: 'appt-1' });
+    expect((await advance(confirm.state, 'ho', d)).kind).toBe('cancel');
+  });
+
+  it('picking the new booking just stops it', async () => {
+    const { last } = await chat('book appointment', ['Riya 30', '1', 'appointment cancel karaychi ahe', '2'], withExisting());
+    expect(last.kind).toBe('exit');
+    if (last.kind === 'exit') expect(last.text).toContain('stopped the booking');
+  });
+
+  it('without any existing appointment it stops the booking straight away', async () => {
+    const { last } = await chat('book appointment', ['Riya 30', '1', 'mala appointment cancel karaychi aahe']);
+    expect(last.kind).toBe('exit');
+  });
+
+  it('the AI reading it as CANCEL_APPOINTMENT is enough', async () => {
+    const d = data({ upcoming: async () => [existing], extract: async (m) => (m.includes('radd') ? { intents: ['CANCEL_APPOINTMENT'] } : null) });
+    const { last } = await chat('book appointment', ['Riya 30', '1', 'majhi bhet radd kara'], d);
+    expect(reply(last).text).toContain('Which one would you like to cancel?');
+  });
+
+  it('while moving an appointment, "cancel" still means keep it as it is', async () => {
+    const d = withExisting();
+    const r = reply(await startManage(d, 'reschedule', 'reschedule my appointment'));
+    const out = await advance(r.state, 'cancel', d);
+    expect(out.kind).toBe('exit');
+    if (out.kind === 'exit') expect(out.text).toContain('stays as it is');
+  });
+});
+
+describe('the reported chat: fee question, then "appointment cancel karaychi ahe"', () => {
+  const existing = { id: 'appt-1', ref: 'APT-261207-AB12C', doctorId: 'doc-ana', doctorName: 'Ana Rao', departmentId: 'd-skin', date: '2026-11-23', time: '10:00', patientName: 'Riya', patientAge: '30' };
+
+  it('after the booking paused for the fee answer, cancel is understood — not "which date?" again', async () => {
+    const d = data({ upcoming: async () => [existing] });
+    const paused = await chat('book appointment', ['Riya 30', '1', 'consultation fee kiti aahe?'], d);
+    if (paused.last.kind !== 'release' || !paused.last.state) throw new Error(`expected a pause, got ${paused.last.kind}`);
+    expect(paused.last.state.paused).toBe(true);
+    const r = reply(await advance(paused.last.state, 'appointment cancel karaychi ahe', d));
+    expect(r.text).toContain('Which one would you like to cancel?');
+    expect(r.text).not.toContain('Which *date*');
+  });
+
+  it('with nothing booked before, the same message just stops the booking', async () => {
+    const d = data();
+    const paused = await chat('book appointment', ['Riya 30', '1', 'consultation fee kiti aahe?'], d);
+    if (paused.last.kind !== 'release' || !paused.last.state) throw new Error('expected a pause');
+    expect((await advance(paused.last.state, 'appointment cancel karaychi ahe', d)).kind).toBe('exit');
   });
 });
